@@ -215,7 +215,9 @@ index.html での使用例:
 
 ### public ディレクトリ
 
-`brands/<brand>/public` は自動的に Vite の `publicDir` として設定されます。public はシャドウに含まれず、継承の対象にもなりません——各ブランドが自身の public を完全な内容として維持する必要があります。
+ブランドに `brands/<brand>/public` ディレクトリがある場合、自動的に Vite の `publicDir` として設定されます(vite config の `publicDir` より優先)。ない場合は vite config の設定がそのまま使われます(未設定なら Vite のデフォルト `<root>/public`)。そのため全ブランド共通の public はプロジェクト自身の `public/` に置いたままにでき、独自の public が必要なブランドだけがこのディレクトリを作成します。
+
+public はシャドウに含まれず、継承の対象にもなりません:Vite の `publicDir` は単一のディレクトリしか指せず、ファイル単位でマージできないため、ブランドが独自の public を持つ場合はその内容をすべて自身で維持する必要があります。dev 中にブランドの public ディレクトリを追加・削除した場合は、dev server の再起動が必要です。
 
 ### Tailwind のブランド対応
 

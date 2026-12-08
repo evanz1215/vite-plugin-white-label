@@ -1,5 +1,5 @@
 import fs from "fs/promises";
-import { existsSync } from "fs";
+import { existsSync, statSync } from "fs";
 import path from "path";
 import type { Plugin } from "vite";
 import type { ResolvedBrandOptions, BrandConfig } from "../types";
@@ -299,10 +299,16 @@ export const shadowPlugin = (
     name: "vite-plugin-white-label:shadow",
     enforce: "pre",
 
+    /**
+     * 品牌有自己的 public 目錄才接管 publicDir;沒有就不回傳,保留使用者設定
+     * (或 Vite 預設的 <root>/public)—— 無條件覆蓋會讓專案原本的 public 靜默消失。
+     * public 不參與 extends:publicDir 只能指向單一目錄,無法像 shadow 逐檔合併。
+     */
     config() {
-      return {
-        publicDir: path.join(ctx.brandsDir, ctx.brand, "public"),
-      };
+      const brandPublic = path.join(ctx.brandsDir, ctx.brand, "public");
+      return statSync(brandPublic, { throwIfNoEntry: false })?.isDirectory()
+        ? { publicDir: brandPublic }
+        : undefined;
     },
 
     async configResolved() {

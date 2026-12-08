@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { normalizePath, resolveConfig } from "vite";
 import type { ConfigEnv, Plugin, UserConfig } from "vite";
 import { defineBrandConfig } from "../src";
 
@@ -86,7 +87,10 @@ describe("自訂 envKey", () => {
   it("非 VITE_ 前綴的 envKey 也能從 env 檔讀到品牌", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-envkey-"));
     await fs.writeFile(path.join(root, ".env.development"), "BRAND=client-a\n");
-    await fs.mkdir(path.join(root, "brands/client-a"), { recursive: true });
+    // 品牌要有 public 目錄,shadow 才會回傳帶品牌名的 publicDir
+    await fs.mkdir(path.join(root, "brands/client-a/public"), {
+      recursive: true,
+    });
 
     const cwd = process.cwd();
     process.chdir(root); // defineBrandConfig 的 loadEnv 讀 process.cwd()
@@ -105,6 +109,69 @@ describe("自訂 envKey", () => {
     }
 
     await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("publicDir(經 Vite resolveConfig 實際解析)", () => {
+  const setup = async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-public-"));
+    await fs.mkdir(path.join(root, "brands/with-public/public"), {
+      recursive: true,
+    });
+    await fs.mkdir(path.join(root, "brands/no-public"), { recursive: true });
+    await fs.mkdir(path.join(root, "brands/file-public"), { recursive: true });
+    await fs.writeFile(path.join(root, "brands/file-public/public"), "");
+
+    const publicDirOf = async (brand: string, user: UserConfig = {}) => {
+      const config = await resolve(
+        defineBrandConfig(
+          {
+            defaultBrand: brand,
+            brandsDir: path.join(root, "brands"),
+            runtimeDir: path.join(root, ".runtime/brand"),
+          },
+          user,
+        ),
+      );
+      const resolved = await resolveConfig(
+        { ...config, root, configFile: false, logLevel: "silent" },
+        "serve",
+      );
+      return resolved.publicDir;
+    };
+    const at = (rel: string) => normalizePath(path.join(root, rel));
+
+    return {
+      publicDirOf,
+      at,
+      cleanup: () => fs.rm(root, { recursive: true, force: true }),
+    };
+  };
+
+  it("品牌有 public 目錄 → 接管,且優先於使用者設定", async () => {
+    const { publicDirOf, at, cleanup } = await setup();
+    expect(await publicDirOf("with-public")).toBe(
+      at("brands/with-public/public"),
+    );
+    expect(await publicDirOf("with-public", { publicDir: "static" })).toBe(
+      at("brands/with-public/public"),
+    );
+    await cleanup();
+  });
+
+  it("品牌沒有 public 目錄 → 保留使用者設定,未設定則為 Vite 預設", async () => {
+    const { publicDirOf, at, cleanup } = await setup();
+    expect(await publicDirOf("no-public", { publicDir: "static" })).toBe(
+      at("static"),
+    );
+    expect(await publicDirOf("no-public")).toBe(at("public"));
+    await cleanup();
+  });
+
+  it("品牌下的 public 是檔案而非目錄 → 不接管", async () => {
+    const { publicDirOf, at, cleanup } = await setup();
+    expect(await publicDirOf("file-public")).toBe(at("public"));
+    await cleanup();
   });
 });
 

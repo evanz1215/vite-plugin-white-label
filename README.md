@@ -215,7 +215,9 @@ Usage in index.html:
 
 ### public directory
 
-`brands/<brand>/public` is automatically set as Vite's `publicDir`. `public` is excluded from the shadow and does not participate in inheritance — each brand must maintain its own complete `public` contents.
+When a brand has a `brands/<brand>/public` directory, it is automatically set as Vite's `publicDir` (taking precedence over `publicDir` in your vite config). Otherwise your vite config's setting is kept (or Vite's default `<root>/public` if unset). Public files shared by all brands can therefore stay in the project's own `public/`; only brands that need their own public create this directory.
+
+`public` is excluded from the shadow and does not participate in inheritance: Vite's `publicDir` can only point to a single directory and cannot be merged file by file, so once a brand has its own `public`, it must maintain the complete contents. Adding or removing a brand's `public` directory during dev requires restarting the dev server.
 
 ### Tailwind branding
 

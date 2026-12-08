@@ -215,7 +215,9 @@ index.html 用法:
 
 ### public 目錄
 
-`brands/<brand>/public` 會自動設為 Vite 的 `publicDir`。public 不進 shadow、也不參與繼承——每個品牌的 public 需自行維護完整內容。
+品牌有 `brands/<brand>/public` 目錄時,會自動設為 Vite 的 `publicDir`(優先於 vite config 裡的 `publicDir`);沒有就沿用 vite config 的設定(未設定則為 Vite 預設的 `<root>/public`)。因此各品牌共用的 public 可以繼續放在專案自己的 `public/`,只有需要獨立 public 的品牌才建立這個目錄。
+
+public 不進 shadow、也不參與繼承:Vite 的 `publicDir` 只能指向單一目錄,無法逐檔合併,所以品牌一旦有自己的 public,就需自行維護完整內容。在 dev 期間新增或移除品牌的 public 目錄,需重啟 dev server 才會生效。
 
 ### Tailwind 品牌化
 

@@ -146,9 +146,8 @@ describe("shadowPlugin", () => {
     const onReady = vi.fn();
     const plugin = shadowPlugin(ctx, onReady, vi.fn());
 
-    // config:publicDir 指向當前品牌的 public
-    const conf = (plugin.config as Function)();
-    expect(conf.publicDir).toBe(path.join(ctx.brandsDir, "client", "public"));
+    // config:品牌沒有 public 目錄 → 不接管 publicDir
+    expect((plugin.config as Function)()).toBeUndefined();
 
     await fs.rm(ctx.runtimeDir, { recursive: true, force: true });
     await (plugin.configResolved as Function)({ mode: "development" });

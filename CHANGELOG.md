@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- `publicDir` was always overridden with `brands/<brand>/public`, even when that directory did not exist, so the project's own `public/` (or a `publicDir` set in the vite config) silently disappeared from both dev and build. The brand's `public` now takes over only when it exists as a directory; otherwise the user's setting (or Vite's default) is kept
+
 ## 0.1.1
 
 **Fixed**
