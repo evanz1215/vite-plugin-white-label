@@ -11,6 +11,7 @@ import {
   isolateBrand,
   listBrands,
   switchBrand,
+  writeBrandTsconfig,
   type CliContext,
 } from "./actions";
 import { assertBrandName, DEFAULT_ENV_KEY } from "../options";
@@ -25,18 +26,35 @@ const HELP = `vite-brand <command>
 
 指令:
   switch [brand]              切換品牌(改寫 env 檔的品牌變數)
-  create [brand]              建立新品牌(--from/-f 來源;--isolate/-i 完整複製不繼承)
+  create [brand]              建立新品牌(--from/-f 來源;--isolate/-i 完整複製不繼承);
+                              tsconfig 的 paths 指向品牌目錄時,一併產生 tsconfig.brand-<brand>.json
   isolate [brand]             將繼承品牌獨立成完整品牌
   build <brands..>            依序打包多個品牌,各自輸出到 <out-dir>/<brand>/
 
 選項:
   --dir       brands 目錄(預設 ./brands)
-  --env-file  品牌環境變數檔(預設 .env.development)
+  --env-file  品牌環境變數檔(預設 .env.development;
+              .env.development.local 已定義品牌變數時改用它)
   --env-key   品牌環境變數名(預設 VITE_BRAND)
   --out-dir, -o  build 輸出根目錄(預設 dist)
   --config, -c   build 用的 vite config 路徑(預設自動尋找)
   --help, -h     顯示說明
 `;
+
+/** env 檔中 key 的值;檔案不存在或沒有這個 key 時為 undefined */
+const readEnv = (file: string, key: string): string | undefined =>
+  existsSync(file) ? parseEnv(readFileSync(file, "utf8"))[key] : undefined;
+
+/**
+ * 未指定 --env-file 時的寫入目標。Vite 在 dev 模式下 .env.development.local 優先於
+ * .env.development:前者已定義品牌變數時,寫後者會被蓋掉而切換無效,所以改寫前者。
+ */
+const defaultEnvFile = (envKey: string) => {
+  const local = ".env.development.local";
+  return readEnv(path.resolve(local), envKey) === undefined
+    ? ".env.development"
+    : local;
+};
 
 const green = (s: string) => styleText("green", s);
 const yellow = (s: string) => styleText("yellow", s);
@@ -100,7 +118,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
     allowPositionals: true,
     options: {
       dir: { type: "string", default: "./brands" },
-      "env-file": { type: "string", default: ".env.development" },
+      "env-file": { type: "string" },
       "env-key": { type: "string", default: DEFAULT_ENV_KEY },
       from: { type: "string", short: "f" },
       isolate: { type: "boolean", short: "i", default: false },
@@ -118,7 +136,9 @@ export const run = async (argv: string[], io: RunIO = {}) => {
 
   const ctx: CliContext = {
     brandsDir: path.resolve(process.cwd(), values.dir),
-    envFile: path.resolve(process.cwd(), values["env-file"]),
+    envFile: path.resolve(
+      values["env-file"] ?? defaultEnvFile(values["env-key"]),
+    ),
     envKey: values["env-key"],
   };
 
@@ -134,9 +154,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
     switch (command) {
       case "switch": {
         const brands = await requireBrands();
-        const current = existsSync(ctx.envFile)
-          ? parseEnv(readFileSync(ctx.envFile, "utf8"))[ctx.envKey]
-          : undefined;
+        const current = readEnv(ctx.envFile, ctx.envKey);
 
         const brand =
           args[0] ??
@@ -154,7 +172,9 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           throw new Error(`品牌不存在:${brand}`);
         }
         switchBrand(ctx, brand);
-        output.write(`\n${green("✔")} 已切換品牌:${brand}\n`);
+        output.write(
+          `\n${green("✔")} 已切換品牌:${brand}(${path.relative(process.cwd(), ctx.envFile)})\n`,
+        );
         break;
       }
 
@@ -184,6 +204,22 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         output.write(`\n${green("✔")} 品牌 ${name} 已建立(來源:${from})\n`);
         if (created.commentsLost) {
           output.write(`${yellow("!")} 來源 config.jsonc 的註解未能保留\n`);
+        }
+        const tsconfig = await writeBrandTsconfig(
+          process.cwd(),
+          ctx.brandsDir,
+          name,
+          values.isolate ? undefined : from,
+        );
+        if (tsconfig?.referenced) {
+          output.write(
+            `${green("✔")} 已產生 ${tsconfig.file} 並加入 tsconfig.json 的 references\n`,
+          );
+        } else if (tsconfig) {
+          output.write(
+            `${green("✔")} 已產生 ${tsconfig.file}\n` +
+              `${yellow("!")} 請將它加入 tsconfig.json 的 references,或以 tsc -p ${tsconfig.file} 個別檢查\n`,
+          );
         }
         if (existsSync(path.join(ctx.brandsDir, from, "public"))) {
           output.write(

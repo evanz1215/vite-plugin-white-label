@@ -26,23 +26,23 @@ pnpm add -D vite-plugin-white-label
 
 ```ts
 import vue from "@vitejs/plugin-vue";
-import { defineBrandConfig } from "vite-plugin-white-label";
+import { defineConfig } from "vite";
+import { whiteLabel } from "vite-plugin-white-label";
 
-export default defineBrandConfig(
-  {}, // brand options (see "Options" below)
-  ({ mode }) => ({
-    plugins: [vue()],
-  }),
-);
+export default defineConfig({
+  // brand options go in whiteLabel({ ... }), see "Options" below
+  plugins: [vue(), whiteLabel()],
+});
 ```
 
 For React projects, just swap the framework plugin — everything else stays the same:
 
 ```ts
 import react from "@vitejs/plugin-react";
-import { defineBrandConfig } from "vite-plugin-white-label";
+import { defineConfig } from "vite";
+import { whiteLabel } from "vite-plugin-white-label";
 
-export default defineBrandConfig({}, { plugins: [react()] });
+export default defineConfig({ plugins: [react(), whiteLabel()] });
 ```
 
 ### 2. Add a CLI script to package.json
@@ -114,7 +114,7 @@ pnpm brand switch            # interactive menu (current brand is marked and uns
 pnpm brand switch client-a   # switch directly
 ```
 
-Rewrites `VITE_BRAND` in the env file (default `.env.development`); other variables are left untouched.
+Rewrites `VITE_BRAND` in the env file (default `.env.development`); other variables are left untouched. If `.env.development.local` already defines `VITE_BRAND`, that file is rewritten instead — Vite gives it precedence, so writing `.env.development` would have no effect. Passing `--env-file` always wins.
 
 ### `create` — create a new brand
 
@@ -125,6 +125,26 @@ pnpm brand create client-b -f base -i    # isolate mode: fully copies the source
 ```
 
 Inheritance mode (default) creates a "thin brand" — just a `config.jsonc` marking `extends`; add whichever files you need to override afterward.
+
+**Per-brand type checking**: `tsc` / `vue-tsc` do not go through Vite, so they cannot see the composed shadow directory. If your tsconfig `paths` point the `@brand` aliases straight at one brand's directory (e.g. `"@brand-components/*": ["./brands/base/components/*"]`), type checking only ever sees that brand. In that case `create` also generates `tsconfig.brand-<name>.json`, which reproduces `extends` with `paths` fallbacks:
+
+```jsonc
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "paths": {
+      "@brand-components/*": [
+        "./brands/client-b/components/*", // the brand's own overrides win
+        "./brands/base/components/*", // otherwise fall back to the source brand
+      ],
+    },
+  },
+}
+```
+
+If the root `tsconfig.json` uses `references`, the new file is added to it automatically (so `tsc -b` / `vue-tsc -b` checks every brand); a root tsconfig containing comments is left untouched and the CLI tells you to add it yourself. Nothing is generated when the project has no tsconfig, when `paths` point at `runtimeDir`, or when the file already exists.
+
+The tsconfig is read through TypeScript's own API, so `paths` inherited through `extends` (a shared `tsconfig.base.json`, a config shipped by a package) are detected too. This needs `typescript` installed in the project — it is an optional peer dependency, and without it the step is skipped.
 
 ### `isolate` — detach an inherited brand
 
@@ -163,29 +183,31 @@ $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 | `--out-dir`, `-o` | `dist`             | output root for `build`             |
 | `--config`, `-c`  | auto-detected      | vite config path used by `build`    |
 
-## Options (`defineBrandConfig` first argument)
+## Options (`whiteLabel()` argument)
 
 ```ts
-export default defineBrandConfig(
-  {
-    brandsDir: "./brands", // brands directory
-    runtimeDir: "./.runtime/brand", // shadow composition directory (add to .gitignore)
-    envKey: "VITE_BRAND", // env variable name that holds the active brand
-    defaultBrand: "default", // fallback brand when the env variable isn't set
-    ignore: [".DS_Store", "public/"], // filenames/path fragments excluded from the shadow
-    tailwind: false, // Tailwind v3 preset sync (not needed for v4, see below)
-    aliases: {
-      // project-specific aliases (optional)
-      "@stores": "./src/stores",
-    },
-  },
-  ({ mode }) => ({
-    plugins: [vue()],
-  }),
-);
+export default defineConfig({
+  plugins: [
+    vue(),
+    whiteLabel({
+      brandsDir: "./brands", // brands directory
+      runtimeDir: "./.runtime/brand", // shadow composition directory (add to .gitignore)
+      envKey: "VITE_BRAND", // env variable name that holds the active brand
+      defaultBrand: "default", // fallback brand when the env variable isn't set
+      ignore: [".DS_Store", "public/"], // filenames/path fragments excluded from the shadow
+      tailwind: false, // Tailwind v3 preset sync (not needed for v4, see below)
+      aliases: {
+        // project-specific aliases (optional)
+        "@stores": "./src/stores",
+      },
+    }),
+  ],
+});
 ```
 
 All fields are optional; the above shows the defaults.
+
+Relative paths are resolved against Vite's `root`, and the brand variable is read from the env files in Vite's `envDir` for the current `mode` — the same places Vite itself uses. Running `vite --root packages/app` from a monorepo root, or setting a custom `envDir`, therefore works without extra configuration.
 
 ### Built-in aliases
 
@@ -249,7 +271,7 @@ A client brand that wants different colors just ships its own `tailwind.css` to 
 Enable this when each brand ships its own `tailwind.config.ts`:
 
 ```ts
-defineBrandConfig({ tailwind: true } /* ... */);
+whiteLabel({ tailwind: true });
 // or customize the output path: { tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
@@ -292,13 +314,31 @@ In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the mod
 - Brand inheritance is only one level deep: an `extends` brand's own `extends` is not resolved recursively.
 - `runtimeDir` (default `.runtime/`) is a build artifact directory — add it to `.gitignore`.
 
+## Migrating from `defineBrandConfig`
+
+`defineBrandConfig` has been removed. The plugin no longer wraps your Vite config: keep Vite's own `defineConfig`, add `whiteLabel()` to `plugins`, and move the options (formerly the first argument) into it.
+
+```ts
+// before
+export default defineBrandConfig({ tailwind: true }, { plugins: [vue()] });
+
+// after
+export default defineConfig({
+  plugins: [vue(), whiteLabel({ tailwind: true })],
+});
+```
+
 ## Upgrading to 0.1.0
 
 This release closes several path-escape and data-loss defects (see [CHANGELOG.md](./CHANGELOG.md)). Three of those fixes are breaking:
 
 - **`vite` peer dependency raised from `>=5` to `>=6`** — not a confirmed incompatibility, but the test suite could not verify Vite 5 (vitest 4 requires Vite's `./module-runner` export) so the declared range was narrowed to match what's actually tested.
-- **Brand names must match `^[a-z0-9][a-z0-9-]*$`** — a brand directory using uppercase letters or underscores will now be rejected by the CLI and `defineBrandConfig`.
+- **Brand names must match `^[a-z0-9][a-z0-9-]*$`** — a brand directory using uppercase letters or underscores will now be rejected by the CLI and the plugin.
 - **`vite-brand build --out-dir` can no longer resolve outside the project root** — it carries `emptyOutDir: true`, so an out-of-tree output path was always risky; it's now rejected instead of silently allowed.
+
+## For AI agents
+
+An agent adding this plugin to an existing project should follow [`docs/ai-integration.md`](./docs/ai-integration.md): the integration steps in order, each with a completion check. It is also shipped in the npm package at `node_modules/vite-plugin-white-label/docs/ai-integration.md`.
 
 ## Examples
 

@@ -9,6 +9,7 @@ import {
   isolateBrand,
   listBrands,
   switchBrand,
+  writeBrandTsconfig,
   type CliContext,
 } from "../src/cli/actions";
 import { run } from "../src/cli/run";
@@ -140,6 +141,193 @@ describe("cli actions", () => {
   });
 });
 
+describe("writeBrandTsconfig", () => {
+  const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+
+  it("paths 指向品牌目錄:產生 fallback tsconfig 並加入 references", async () => {
+    const { root, ctx } = await setup();
+    // tsconfig.app.json 帶註解(Vite 範本如此),根 tsconfig 是嚴格 JSON
+    await fs.writeFile(
+      path.join(root, "tsconfig.app.json"),
+      `{
+        "compilerOptions": {
+          "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+          /* alias */
+          "paths": {
+            "@/*": ["./src/*"],
+            "@brand-components/*": ["./brands/base/components/*"],
+          },
+        },
+      }`,
+    );
+    await fs.writeFile(
+      path.join(root, "tsconfig.json"),
+      `{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }`,
+    );
+
+    expect(
+      await writeBrandTsconfig(root, ctx.brandsDir, "client", "base"),
+    ).toEqual({
+      file: "tsconfig.brand-client.json",
+      referenced: true,
+    });
+
+    expect(readJson(path.join(root, "tsconfig.brand-client.json"))).toEqual({
+      extends: "./tsconfig.app.json",
+      compilerOptions: {
+        tsBuildInfoFile:
+          "./node_modules/.tmp/tsconfig.brand-client.tsbuildinfo",
+        paths: {
+          "@/*": ["./src/*"], // extends 會取代整個 paths,非品牌項目要帶過來
+          "@brand-components/*": [
+            "./brands/client/components/*",
+            "./brands/base/components/*",
+          ],
+        },
+      },
+    });
+    expect(readJson(path.join(root, "tsconfig.json")).references).toEqual([
+      { path: "./tsconfig.app.json" },
+      { path: "./tsconfig.brand-client.json" },
+    ]);
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("isolate(無 from)只指向自己;baseUrl 為基準;根 tsconfig 帶註解則不改寫", async () => {
+    const { root, ctx } = await setup();
+    await fs.writeFile(
+      path.join(root, "tsconfig.app.json"),
+      `{ "compilerOptions": { "baseUrl": "src", "paths": {
+        "@brand/*": ["../brands/base/*", "./fallback/*"]
+      } } }`,
+    );
+    const rootTsconfig = `{
+      // solution
+      "references": [{ "path": "./tsconfig.app.json" }]
+    }`;
+    await fs.writeFile(path.join(root, "tsconfig.json"), rootTsconfig);
+
+    expect(await writeBrandTsconfig(root, ctx.brandsDir, "client")).toEqual({
+      file: "tsconfig.brand-client.json",
+      referenced: false,
+    });
+
+    expect(
+      readJson(path.join(root, "tsconfig.brand-client.json")).compilerOptions,
+    ).toEqual({
+      paths: { "@brand/*": ["./../brands/client/*", "./fallback/*"] },
+    });
+    expect(readFileSync(path.join(root, "tsconfig.json"), "utf8")).toBe(
+      rootTsconfig,
+    );
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("paths 繼承自 extends 鏈上的其他檔案:一樣偵測得到,路徑換算成相對於新檔案", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-tsext-"));
+    const app = path.join(root, "app");
+    const brandsDir = path.join(app, "brands");
+    await fs.mkdir(path.join(brandsDir, "base"), { recursive: true });
+    await fs.mkdir(path.join(brandsDir, "client"));
+
+    // monorepo 常見結構:paths 寫在上層共用的 base,專案的 tsconfig 隔兩層才繼承到
+    await fs.writeFile(
+      path.join(root, "tsconfig.base.json"),
+      `{ "compilerOptions": { "paths": {
+        "@brand/*": ["./app/brands/base/*"],
+        "@shared/*": ["./shared/*"]
+      } } }`,
+    );
+    await fs.writeFile(
+      path.join(app, "tsconfig.shared.json"),
+      `{ "extends": "../tsconfig.base.json" }`,
+    );
+    await fs.writeFile(
+      path.join(app, "tsconfig.json"),
+      `{ "extends": "./tsconfig.shared.json" }`,
+    );
+
+    expect(await writeBrandTsconfig(app, brandsDir, "client", "base")).toEqual({
+      file: "tsconfig.brand-client.json",
+      referenced: false,
+    });
+    expect(readJson(path.join(app, "tsconfig.brand-client.json"))).toEqual({
+      extends: "./tsconfig.json",
+      compilerOptions: {
+        paths: {
+          "@brand/*": ["./brands/client/*", "./brands/base/*"],
+          // 原本相對於 root 的 ./shared/*,搬到 app 底下的檔案後要多退一層
+          "@shared/*": ["./../shared/*"],
+        },
+      },
+    });
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("不需要時不產生:無 tsconfig / paths 未指向品牌 / 檔案已存在", async () => {
+    const { root, ctx } = await setup();
+    const target = path.join(root, "tsconfig.brand-client.json");
+
+    expect(
+      await writeBrandTsconfig(root, ctx.brandsDir, "client", "base"),
+    ).toBeUndefined();
+
+    // 指向 runtimeDir、brands 根目錄、不存在的品牌,都不算指向品牌目錄
+    await fs.writeFile(
+      path.join(root, "tsconfig.json"),
+      `{ "compilerOptions": { "paths": {
+        "@brand/*": ["./.runtime/brand/*"],
+        "@brands/*": ["./brands/*"],
+        "@gone/*": ["./brands/gone/*"]
+      } } }`,
+    );
+    expect(
+      await writeBrandTsconfig(root, ctx.brandsDir, "client", "base"),
+    ).toBeUndefined();
+    expect(existsSync(target)).toBe(false);
+
+    await fs.writeFile(
+      path.join(root, "tsconfig.json"),
+      `{ "compilerOptions": { "paths": { "@brand/*": ["./brands/base/*"] } } }`,
+    );
+    await fs.writeFile(target, "mine");
+    expect(
+      await writeBrandTsconfig(root, ctx.brandsDir, "client", "base"),
+    ).toBeUndefined();
+    expect(readFileSync(target, "utf8")).toBe("mine");
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("create 指令:單一 tsconfig 專案產生檔案並提示自行納入檢查", async () => {
+    const { root } = await setup();
+    await fs.writeFile(
+      path.join(root, "tsconfig.json"),
+      `{ "compilerOptions": { "paths": { "@brand/*": ["./brands/base/*"] } } }`,
+    );
+
+    const cwd = process.cwd();
+    process.chdir(root); // create 以 process.cwd() 為專案根目錄
+    try {
+      const out = await runCli(["create", "client-b", "-f", "base"]);
+      expect(out).toContain("已產生 tsconfig.brand-client-b.json");
+      expect(out).toContain("tsc -p tsconfig.brand-client-b.json");
+    } finally {
+      process.chdir(cwd);
+    }
+
+    expect(
+      readJson(path.join(root, "tsconfig.brand-client-b.json")).compilerOptions
+        .paths,
+    ).toEqual({ "@brand/*": ["./brands/client-b/*", "./brands/base/*"] });
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
 describe("cli run", () => {
   it("無指令或 --help 印出用法", async () => {
     expect(await runCli([])).toContain("vite-brand <command>");
@@ -178,6 +366,45 @@ describe("cli run", () => {
 
     expect(out).toContain("已切換品牌:client");
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("switch 未指定 --env-file:寫 Vite 實際會採用的那個 env 檔", async () => {
+    const { root } = await setup();
+    const local = path.join(root, ".env.development.local");
+    const plain = path.join(root, ".env.development");
+
+    const cwd = process.cwd();
+    process.chdir(root); // 預設 env 檔以 process.cwd() 為基準
+    try {
+      // .local 沒有品牌變數 → 維持預設的 .env.development
+      await fs.writeFile(local, "VITE_OTHER=keep\n");
+      expect(await runCli(["switch", "client"])).toContain(
+        "已切換品牌:client(.env.development)",
+      );
+      expect(readFileSync(plain, "utf8")).toBe("VITE_BRAND=client\n");
+      expect(readFileSync(local, "utf8")).toBe("VITE_OTHER=keep\n");
+
+      // .local 已定義品牌變數 → 它優先於 .env.development,寫後者會無效
+      await fs.writeFile(local, "VITE_BRAND=client\n");
+      expect(await runCli(["switch", "base"])).toContain(
+        "已切換品牌:base(.env.development.local)",
+      );
+      expect(readFileSync(local, "utf8")).toBe("VITE_BRAND=base\n");
+      expect(readFileSync(plain, "utf8")).toBe("VITE_BRAND=client\n");
+
+      // 互動選單的「當前品牌」也讀同一個檔:base 不可選
+      expect(await runCli(["switch"], "1\n2\n")).toContain("該選項不可選");
+      expect(readFileSync(local, "utf8")).toBe("VITE_BRAND=client\n");
+
+      // 明確指定 --env-file 時照指定的寫
+      await runCli(["switch", "base", "--env-file", ".env.development"]);
+      expect(readFileSync(plain, "utf8")).toBe("VITE_BRAND=base\n");
+      expect(readFileSync(local, "utf8")).toBe("VITE_BRAND=client\n");
+    } finally {
+      process.chdir(cwd);
+    }
 
     await fs.rm(root, { recursive: true, force: true });
   });

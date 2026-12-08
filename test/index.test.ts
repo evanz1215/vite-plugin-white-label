@@ -4,80 +4,94 @@ import os from "os";
 import path from "path";
 import { normalizePath, resolveConfig } from "vite";
 import type { ConfigEnv, Plugin, UserConfig } from "vite";
-import { defineBrandConfig } from "../src";
+import { whiteLabel, type BrandOptions } from "../src";
 
-const resolve = async (
-  fn: unknown,
+/** 模擬 Vite:依序執行各 plugin 的 config hook,回傳 plugin 名稱 → 該 hook 的回傳值 */
+const runConfigHooks = (
+  plugins: Plugin[],
+  viteConfig: UserConfig = {},
   env: ConfigEnv = { mode: "development", command: "serve" },
-) => (fn as (env: ConfigEnv) => Promise<UserConfig>)(env);
+): Record<string, any> =>
+  Object.fromEntries(
+    plugins.map((p) => [
+      p.name.replace("vite-plugin-white-label:", ""),
+      (p.config as Function | undefined)?.(viteConfig, env),
+    ]),
+  );
 
-describe("defineBrandConfig", () => {
-  it("合併使用者設定並注入 DEV define 與三個 white-label plugins", async () => {
-    const config = await resolve(
-      defineBrandConfig({}, ({ mode }) => ({
-        base: `/${mode}/`,
-        plugins: [{ name: "user-plugin" }],
-      })),
-    );
+/**
+ * 以真正的 Vite resolveConfig 解析。root 只經 inline config 傳入(等同 CLI 的
+ * --root),品牌選項都用相對路徑的預設值 —— 必須以 root 為基準才找得到品牌。
+ */
+const resolveIn = (
+  root: string,
+  options: BrandOptions,
+  user: UserConfig = {},
+) =>
+  resolveConfig(
+    {
+      ...user,
+      plugins: [whiteLabel(options)],
+      root,
+      configFile: false,
+      logLevel: "silent",
+    },
+    "serve",
+  );
 
-    expect(config.base).toBe("/development/");
-    expect(config.define?.DEV).toBe(true);
-    expect((config.plugins as Plugin[]).map((p) => p.name)).toEqual([
-      "user-plugin",
+describe("whiteLabel", () => {
+  it("回傳四個 plugin,context 排在最前面負責解析品牌設定", () => {
+    const plugins = whiteLabel();
+
+    expect(plugins.map((p) => p.name)).toEqual([
+      "vite-plugin-white-label:context",
       "vite-plugin-white-label:alias",
       "vite-plugin-white-label:shadow",
       "vite-plugin-white-label:tailwind",
     ]);
 
+    // 品牌設定在 context 的 config hook 才解析,在那之前取用要明確報錯
+    expect(() => (plugins[1].config as Function)()).toThrow("尚未解析");
+
     // alias plugin 注入 @brand 系列
-    const alias = (config.plugins as Plugin[]).find(
-      (p) => p.name === "vite-plugin-white-label:alias",
-    )!;
-    const aliasConf = (alias.config as Function)();
-    expect(Object.keys(aliasConf.resolve.alias)).toEqual([
+    expect(Object.keys(runConfigHooks(plugins).alias.resolve.alias)).toEqual([
       "@brand",
       "@brand-components",
       "@brand-router",
       "@brand-assets",
     ]);
   });
-
-  it("兩個參數皆可省略;production 時 DEV 為 false", async () => {
-    const config = await resolve(defineBrandConfig(), {
-      mode: "production",
-      command: "build",
-    });
-
-    expect(config.define?.DEV).toBe(false);
-    expect((config.plugins as Plugin[]).length).toBe(3);
-  });
 });
 
-describe("shadowReady 失敗傳播", () => {
-  it("createShadow 失敗時 tailwind 的等待被 reject,不會永久 pending", async () => {
+describe("shadowReady", () => {
+  it("createShadow 失敗時 tailwind 的等待被 reject;同一組 plugin 重新解析後可再成功", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-ready-"));
-    const runtimeDir = path.join(root, "occupied");
-    await fs.mkdir(runtimeDir, { recursive: true });
-    await fs.writeFile(path.join(runtimeDir, "precious.txt"), "keep");
+    await fs.mkdir(path.join(root, "occupied"));
+    await fs.writeFile(path.join(root, "occupied/precious.txt"), "keep");
 
-    const config = await resolve(
-      defineBrandConfig({
-        runtimeDir,
-        tailwind: true,
-        defaultBrand: "base",
-        brandsDir: path.join(root, "brands"),
-      }),
-    );
-    const plugins = config.plugins as Plugin[];
+    const plugins = whiteLabel({
+      runtimeDir: "occupied",
+      tailwind: true,
+      defaultBrand: "base",
+    });
     const shadow = plugins.find((p) => p.name.endsWith(":shadow"))!;
     const tailwind = plugins.find((p) => p.name.endsWith(":tailwind"))!;
 
     // tailwind 先進入等待,再讓 shadow 失敗
+    runConfigHooks(plugins, { root });
     const waiting = (tailwind.configResolved as Function)();
     await expect((shadow.configResolved as Function)()).rejects.toThrow(
       "拒絕刪除",
     );
     await expect(waiting).rejects.toThrow("拒絕刪除");
+
+    // 排除障礙後以同一組實例再解析一次(dev server 重啟):等待的是新的一輪,
+    // 不會卡在上一輪已經 reject 的結果
+    await fs.rm(path.join(root, "occupied"), { recursive: true });
+    runConfigHooks(plugins, { root });
+    const waitingAgain = (tailwind.configResolved as Function)();
+    await (shadow.configResolved as Function)();
+    await expect(waitingAgain).resolves.toBeUndefined();
 
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -92,23 +106,92 @@ describe("自訂 envKey", () => {
       recursive: true,
     });
 
-    const cwd = process.cwd();
-    process.chdir(root); // defineBrandConfig 的 loadEnv 讀 process.cwd()
-    try {
-      const config = await resolve(
-        defineBrandConfig({ envKey: "BRAND", defaultBrand: "base" }),
-      );
-      const shadow = (config.plugins as Plugin[]).find((p) =>
-        p.name.endsWith(":shadow"),
-      )!;
-      // publicDir 帶品牌名,是唯一能從 config 觀察到當前品牌的出口
-      const shadowConf = (shadow.config as Function)();
-      expect(shadowConf.publicDir).toContain("client-a");
-    } finally {
-      process.chdir(cwd);
-    }
+    const plugins = whiteLabel({ envKey: "BRAND", defaultBrand: "base" });
+    // publicDir 帶品牌名,是唯一能從 config 觀察到當前品牌的出口
+    expect(runConfigHooks(plugins, { root }).shadow.publicDir).toBe(
+      path.join(root, "brands/client-a/public"),
+    );
 
     await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", () => {
+  const setup = async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-root-"));
+    for (const brand of ["base", "client-a", "client-b"]) {
+      await fs.mkdir(path.join(root, "brands", brand, "public"), {
+        recursive: true,
+      });
+    }
+    const publicOf = (brand: string) =>
+      path.join(root, "brands", brand, "public");
+
+    return {
+      root,
+      plugins: whiteLabel({ defaultBrand: "base" }),
+      publicOf,
+      cleanup: () => fs.rm(root, { recursive: true, force: true }),
+    };
+  };
+
+  it("相對路徑選項以 root 為基準;env 檔預設從 root 讀", async () => {
+    const { root, plugins, publicOf, cleanup } = await setup();
+    await fs.writeFile(
+      path.join(root, ".env.development"),
+      "VITE_BRAND=client-a\n",
+    );
+
+    const hooks = runConfigHooks(plugins, { root });
+    expect(hooks.alias.resolve.alias["@brand"]).toBe(
+      path.join(root, ".runtime/brand"),
+    );
+    expect(hooks.shadow.publicDir).toBe(publicOf("client-a"));
+
+    await cleanup();
+  });
+
+  it("envDir:相對於 root 解析,設了就不讀 root 的 env 檔", async () => {
+    const { root, plugins, publicOf, cleanup } = await setup();
+    await fs.writeFile(
+      path.join(root, ".env.development"),
+      "VITE_BRAND=client-a\n",
+    );
+    await fs.mkdir(path.join(root, "env"));
+    await fs.writeFile(
+      path.join(root, "env/.env.development"),
+      "VITE_BRAND=client-b\n",
+    );
+
+    expect(
+      runConfigHooks(plugins, { root, envDir: "env" }).shadow.publicDir,
+    ).toBe(publicOf("client-b"));
+
+    // envDir: false → 不讀任何 env 檔,退回 defaultBrand
+    expect(
+      runConfigHooks(plugins, { root, envDir: false }).shadow.publicDir,
+    ).toBe(publicOf("base"));
+
+    await cleanup();
+  });
+
+  it("mode 取 config hook 收到的最終值(含 --mode 與設定檔的 mode)", async () => {
+    const { root, plugins, publicOf, cleanup } = await setup();
+    await fs.writeFile(
+      path.join(root, ".env.development"),
+      "VITE_BRAND=client-a\n",
+    );
+    await fs.writeFile(
+      path.join(root, ".env.staging"),
+      "VITE_BRAND=client-b\n",
+    );
+
+    expect(
+      runConfigHooks(plugins, { root }, { mode: "staging", command: "build" })
+        .shadow.publicDir,
+    ).toBe(publicOf("client-b"));
+
+    await cleanup();
   });
 });
 
@@ -122,23 +205,8 @@ describe("publicDir(經 Vite resolveConfig 實際解析)", () => {
     await fs.mkdir(path.join(root, "brands/file-public"), { recursive: true });
     await fs.writeFile(path.join(root, "brands/file-public/public"), "");
 
-    const publicDirOf = async (brand: string, user: UserConfig = {}) => {
-      const config = await resolve(
-        defineBrandConfig(
-          {
-            defaultBrand: brand,
-            brandsDir: path.join(root, "brands"),
-            runtimeDir: path.join(root, ".runtime/brand"),
-          },
-          user,
-        ),
-      );
-      const resolved = await resolveConfig(
-        { ...config, root, configFile: false, logLevel: "silent" },
-        "serve",
-      );
-      return resolved.publicDir;
-    };
+    const publicDirOf = async (brand: string, user: UserConfig = {}) =>
+      (await resolveIn(root, { defaultBrand: brand }, user)).publicDir;
     const at = (rel: string) => normalizePath(path.join(root, rel));
 
     return {
@@ -175,16 +243,27 @@ describe("publicDir(經 Vite resolveConfig 實際解析)", () => {
   });
 });
 
-describe("defineDev 選項", () => {
-  it("預設仍注入 DEV(維持相容)", async () => {
-    const config = await resolve(defineBrandConfig());
-    expect(config.define?.DEV).toBe(true);
+describe("DEV 常數(經 Vite resolveConfig 實際解析)", () => {
+  const user: UserConfig = { define: { DEV: '"mine"' } };
+
+  it("預設注入 DEV = (mode === development),並蓋過使用者自己的 define.DEV", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-dev-"));
+
+    expect((await resolveIn(root, {}, user)).define?.DEV).toBe(true);
+    expect(
+      (await resolveIn(root, {}, { mode: "production" })).define?.DEV,
+    ).toBe(false);
+
+    await fs.rm(root, { recursive: true, force: true });
   });
 
-  it("defineDev: false 時不注入,也不覆蓋使用者自己的 define.DEV", async () => {
-    const config = await resolve(
-      defineBrandConfig({ defineDev: false }, { define: { DEV: '"mine"' } }),
-    );
-    expect(config.define?.DEV).toBe('"mine"');
+  it("defineDev: false 時不注入,使用者自己的 define.DEV 保留", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-dev-"));
+
+    expect(
+      (await resolveIn(root, { defineDev: false }, user)).define?.DEV,
+    ).toBe('"mine"');
+
+    await fs.rm(root, { recursive: true, force: true });
   });
 });

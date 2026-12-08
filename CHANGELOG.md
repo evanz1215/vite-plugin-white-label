@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**Breaking**
+
+- `defineBrandConfig` is removed. The package is now a regular Vite plugin: keep Vite's own `defineConfig` and add `whiteLabel(options)` to `plugins` (the options are what used to be `defineBrandConfig`'s first argument). See "Migrating from `defineBrandConfig`" in the README
+
+**Added**
+
+- `docs/ai-integration.md`: step-by-step integration procedure for AI agents, each step with a completion check; shipped in the npm package
+- `vite-brand create` generates `tsconfig.brand-<name>.json` when the project's tsconfig `paths` point the `@brand` aliases at a brand directory, so each brand's overrides are type-checked (`paths` fallbacks mirror `extends`). The file is added to the root `tsconfig.json` `references` when that file is plain JSON. The tsconfig is resolved with TypeScript's own API, so `paths` inherited through `extends` are detected; `typescript` is a new optional peer dependency, and the step is skipped when it is not installed
+
+**Fixed**
+
+- Relative `brandsDir` / `runtimeDir` / `tailwind.presetPath` and the brand env files were resolved from `process.cwd()` instead of Vite's `root` / `envDir`, so `vite --root packages/app` run from a monorepo root, or a project with a custom `envDir`, read the wrong env file and looked for brands in the wrong directory. They now follow Vite's resolved `root`, `envDir` and `mode` (including `--mode` and `mode` set in the config file)
+- `vite-brand switch` always wrote `.env.development`, so the switch silently had no effect when `.env.development.local` (which Vite gives precedence) also defined the brand variable. Without `--env-file`, the CLI now rewrites `.env.development.local` when it defines the variable, and reports which file was written
+
 ## 0.1.1
 
 **Fixed**

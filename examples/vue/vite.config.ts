@@ -1,6 +1,7 @@
 import vue from "@vitejs/plugin-vue";
-import { defineBrandConfig } from "vite-plugin-white-label";
+import { defineConfig } from "vite";
+import { whiteLabel } from "vite-plugin-white-label";
 
-export default defineBrandConfig({}, () => ({
-  plugins: [vue()],
-}));
+export default defineConfig({
+  plugins: [vue(), whiteLabel()],
+});

@@ -20,13 +20,11 @@ const EMPTY_PRESET = `export default {};
  * 完全不依賴 shadow 的時序。
  */
 export const tailwindPlugin = (
-  ctx: ResolvedBrandOptions,
-  shadowReady: Promise<void>,
+  getCtx: () => ResolvedBrandOptions,
+  shadowReady: () => Promise<void>,
 ): Plugin => {
-  const tw = ctx.tailwind;
-
   /** 依「當前品牌 → extends」的優先序找出品牌設定檔,都沒有則回傳 null */
-  const resolveSource = (): string | null => {
+  const resolveSource = (ctx: ResolvedBrandOptions): string | null => {
     const config = readBrandConfig(ctx.brandsDir, ctx.brand);
     for (const brand of [ctx.brand, config.extends]) {
       if (!brand) continue;
@@ -37,10 +35,12 @@ export const tailwindPlugin = (
   };
 
   const sync = async () => {
+    const ctx = getCtx();
+    const tw = ctx.tailwind;
     if (!tw) return;
     await fs.mkdir(path.dirname(tw.presetPath), { recursive: true });
 
-    const src = resolveSource();
+    const src = resolveSource(ctx);
     if (src) {
       await fs.copyFile(src, tw.presetPath);
       return;
@@ -55,14 +55,15 @@ export const tailwindPlugin = (
     enforce: "post",
 
     async configResolved() {
-      if (!tw) return;
+      if (!getCtx().tailwind) return;
       // 來源已不是 runtimeDir,這裡等待只是避免 shadow 失敗時仍寫出 preset
-      await shadowReady;
+      await shadowReady();
       await sync();
     },
 
     configureServer(server) {
-      if (!tw) return;
+      const ctx = getCtx();
+      if (!ctx.tailwind) return;
       // 監看整個 brandsDir:繼承來源可能是任一品牌,且 extends 本身也會被改
       server.watcher.add(ctx.brandsDir);
 

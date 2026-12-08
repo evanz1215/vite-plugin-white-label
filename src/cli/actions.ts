@@ -9,6 +9,7 @@ import {
   assertBrandName,
   DEFAULT_IGNORE,
   isIgnored,
+  normalizePath,
   readBrandConfig,
 } from "../options";
 import type { BrandConfig } from "../types";
@@ -139,6 +140,137 @@ export const createBrand = async (
   const config: BrandConfig = { ...fromConfig, title: name };
   delete config.extends;
   return { commentsLost: writeBrandConfig(ctx.brandsDir, name, config) };
+};
+
+/**
+ * 絕對路徑 → tsconfig 裡相對於 from 的寫法。
+ * 跨磁碟時 path.relative 回傳的仍是絕對路徑,原樣使用。
+ */
+const tsconfigPath = (from: string, to: string) => {
+  const rel = normalizePath(path.relative(from, to));
+  return path.isAbsolute(rel) ? rel : `./${rel}`;
+};
+
+/**
+ * create 的附帶步驟:替新品牌產生型別檢查用的 tsconfig.brand-<name>.json。
+ *
+ * tsc 不經過 Vite,看不到 shadow 的組合結果:專案若把 @brand 系列 alias 的 paths
+ * 直接指向某個品牌目錄,型別檢查就永遠只看那個品牌。paths 的多重 fallback 與
+ * extends 同義(品牌有就用品牌的,沒有才退回來源),每個品牌一份 tsconfig 即可各自檢查。
+ *
+ * 只在需要時產生,以下情況回傳 undefined 且不寫任何檔案:
+ * - 專案沒有 tsconfig(JS 專案)或沒有安裝 typescript
+ * - paths 沒有任何項目指向品牌目錄(例如指向 runtimeDir 的專案)
+ * - tsconfig.brand-<name>.json 已存在
+ *
+ * @param from 繼承來源;isolate 模式不繼承,不傳
+ */
+export const writeBrandTsconfig = async (
+  cwd: string,
+  brandsDir: string,
+  name: string,
+  from?: string,
+) => {
+  const base = ["tsconfig.app.json", "tsconfig.json"].find((f) =>
+    existsSync(path.join(cwd, f)),
+  );
+  const file = `tsconfig.brand-${name}.json`;
+  if (!base || existsSync(path.join(cwd, file))) return;
+
+  // paths 可能定義在 extends 鏈上的任何一個檔案(monorepo 共用的 tsconfig.base.json、
+  // 套件提供的設定),只有 TypeScript 自己合併後的結果才可靠。typescript 是選用的
+  // peer dependency:專案沒裝就無從做型別檢查,也就不需要這個檔案
+  const ts = await import("typescript").then(
+    (m) => m.default,
+    () => undefined,
+  );
+  const options = ts?.getParsedCommandLineOfConfigFile(
+    path.join(cwd, base),
+    {},
+    {
+      ...ts.sys,
+      readDirectory: () => [], // 只需要 compilerOptions,不必掃 include 的檔案
+      onUnRecoverableConfigFileDiagnostic: () => {},
+    },
+  )?.options;
+  if (!options?.paths) return;
+
+  // paths 的基準目錄:有 baseUrl 用 baseUrl,否則是「定義 paths 的那個設定檔」所在
+  // 目錄 —— TypeScript 記在 pathsBasePath,執行期存在但不在公開型別裡
+  const { pathsBasePath } = options as { pathsBasePath?: string };
+  const pathsRoot = options.baseUrl ?? pathsBasePath ?? cwd;
+  // 產生的檔案放在 cwd:baseUrl 會被繼承下來,沒有 baseUrl 時基準就變成 cwd
+  const outRoot = options.baseUrl ?? cwd;
+
+  /** 絕對路徑指向 brands/<既有品牌>/<tail> 時回傳 tail,否則 undefined */
+  const brandTail = (abs: string) => {
+    const [brand, ...tail] = path.relative(brandsDir, abs).split(path.sep);
+    return brand && brand !== ".." && existsSync(path.join(brandsDir, brand))
+      ? tail.join("/")
+      : undefined;
+  };
+
+  let needed = false;
+  // extends 會整個取代 paths 而非合併,非品牌的項目也要帶過來;基準目錄可能已經
+  // 不同,所以每個 target 都重算相對路徑,不能照抄
+  const paths = Object.fromEntries(
+    Object.entries(options.paths).map(([alias, targets]) => {
+      const abs = targets.map((t) => path.resolve(pathsRoot, t));
+      const tail = abs.map(brandTail).find((t) => t !== undefined);
+      if (tail === undefined) {
+        return [alias, abs.map((t) => tsconfigPath(outRoot, t))];
+      }
+
+      needed = true;
+      return [
+        alias,
+        [
+          ...[name, ...(from ? [from] : [])].map((brand) =>
+            path.join(brandsDir, brand, tail),
+          ),
+          ...abs.filter((t) => brandTail(t) === undefined),
+        ].map((t) => tsconfigPath(outRoot, t)),
+      ];
+    }),
+  );
+  if (!needed) return;
+
+  const config = {
+    extends: `./${base}`,
+    compilerOptions: {
+      // 繼承來的 tsBuildInfoFile 會讓 -b 模式下兩個專案寫同一個檔
+      ...(options.tsBuildInfoFile && {
+        tsBuildInfoFile: tsconfigPath(
+          cwd,
+          path.join(
+            path.dirname(options.tsBuildInfoFile),
+            `tsconfig.brand-${name}.tsbuildinfo`,
+          ),
+        ),
+      }),
+      paths,
+    },
+  };
+  writeFileSync(path.join(cwd, file), JSON.stringify(config, null, 2) + "\n");
+
+  // 根 tsconfig 是嚴格 JSON 才改寫:帶註解的檔案 JSON.stringify 寫不回去,
+  // 不存在或不是 references 結構也一樣不動,交給呼叫端提示使用者
+  let referenced = false;
+  if (base !== "tsconfig.json") {
+    const rootFile = path.join(cwd, "tsconfig.json");
+    try {
+      const root = JSON.parse(readFileSync(rootFile, "utf8"));
+      if (Array.isArray(root.references)) {
+        root.references.push({ path: `./${file}` });
+        writeFileSync(rootFile, JSON.stringify(root, null, 2) + "\n");
+        referenced = true;
+      }
+    } catch {
+      // 維持 referenced = false
+    }
+  }
+
+  return { file, referenced };
 };
 
 /** isolate:把 extends 中未被覆蓋的檔案實體複製進品牌,並移除 extends 設定 */

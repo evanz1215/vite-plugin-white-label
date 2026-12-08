@@ -1,0 +1,91 @@
+# Integrating vite-plugin-white-label (agent procedure)
+
+Follow these steps in order when adding the plugin to an existing Vite project. Each step ends on a **done when** line: do not start the next step until it holds. The README is the reference for every option and command; this file only carries the order and the traps a working integration has hit.
+
+Throughout, **app dir** means the directory holding the project's `vite.config.*` and `package.json`. In a monorepo that is the package directory, not the repository root.
+
+## 1. Survey
+
+Read the app dir's `vite.config.*`, `package.json`, `tsconfig*.json`, `.gitignore` (and the repository root's `.gitignore` in a monorepo), and list the `.env*` files.
+
+Stop and ask the human before going further if the project already switches look-and-feel at runtime (a theme chosen from a token, an API response, or the URL). This plugin picks the brand at build time, one build per brand; which concerns move to build time is a product decision.
+
+**Done when** you know: the Vite version (must be 6 or later), the framework plugin in use, whether a global `DEV` is already defined, which `@brand*` aliases already exist, and which env file holds local dev settings.
+
+## 2. Install and wire the plugin
+
+1. Add `vite-plugin-white-label` as a devDependency with the project's package manager.
+2. In `vite.config.*`, keep the existing `defineConfig` and add `whiteLabel()` to `plugins`. Pass `{ defineDev: false }` when the project already defines `DEV` (the plugin's `DEV` would override it).
+3. Add `"brand": "vite-brand"` to `scripts`.
+
+**Done when** the dev server starts without config errors and `<pkg-manager> brand --help` prints the CLI usage.
+
+## 3. Create the base brand
+
+1. Create `brands/default/config.jsonc` with a `title`. Brand names match `^[a-z0-9][a-z0-9-]*$`; when the base brand is not named `default`, set `defaultBrand` to its name.
+2. Leave `brands/<brand>/public` out. Once that directory exists it replaces the project's whole `public/` for that brand (it is not merged), so only create it for a brand that ships a complete public directory of its own.
+
+**Done when** the dev server starts and `<runtimeDir>` (default `.runtime/brand`) contains `config.jsonc`.
+
+## 4. Ignore the runtime directory
+
+Add the runtime directory to the `.gitignore` that git actually applies to the app dir. In a monorepo with one root `.gitignore`, write the path relative to the root, e.g. `packages/*/.runtime`.
+
+**Done when** `git status` lists nothing under `.runtime/`.
+
+## 5. Move the first brand-specific file
+
+1. Pick one file that differs between brands. Move it to `brands/default/<same relative path>`, e.g. `brands/default/components/HeaderLogo.vue`.
+2. Change its imports to the alias: `@brand-components/HeaderLogo.vue`.
+3. For a second brand, run `<pkg-manager> brand create <name> --from default` and put only the files that differ under `brands/<name>/`.
+
+Brand files are compiled through the shadow directory, so the project's other aliases (`@/...`) work inside them. A CSS tool that scans source globs (Tailwind v3 `content`) needs `brands/**` added; UnoCSS scanning the module graph picks brand files up without changes.
+
+**Done when** each brand renders its own version of the file in dev after `<pkg-manager> brand switch <name>` and a dev-server restart.
+
+## 6. Type checking
+
+`tsc` and `vue-tsc` do not go through Vite, so the `@brand*` aliases need `paths` in the tsconfig that type-checks the app (often `tsconfig.app.json`):
+
+```jsonc
+"@brand-components/*": ["./brands/default/components/*"]
+```
+
+Point `paths` at the base brand's directory, never at `.runtime/`: the runtime directory does not exist in a fresh checkout or CI. Keep the project's existing `paths` entries; the brand entry is added beside them.
+
+Every brand that overrides files needs its own `tsconfig.brand-<name>.json` listed in the root `tsconfig.json` `references`. `brand create` generates both when `typescript` is installed. For a brand that existed before this step, write it by hand:
+
+```jsonc
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    // only when the base config sets tsBuildInfoFile: give each brand its own file
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.brand-<name>.tsbuildinfo",
+    "paths": {
+      // copy every entry from the base config: this object replaces it, it does not merge
+      "@brand-components/*": [
+        "./brands/<name>/components/*",
+        "./brands/default/components/*",
+      ],
+    },
+  },
+}
+```
+
+**Done when** the project's type-check script passes, and making a brand's override require a prop the call site does not pass makes it fail.
+
+## 7. Local brand selection
+
+`brand switch` writes `VITE_BRAND` into `.env.development.local` when that file already defines it, otherwise into `.env.development`. Prefer `.env.development.local` (gitignored by Vite's default template) so switching brands leaves the working tree clean: create it with `VITE_BRAND=default` before the first switch.
+
+A `VITE_BRAND` set in the shell overrides every env file and makes `switch` look ineffective; clear it when the active brand does not follow `switch`.
+
+**Done when** `brand switch <name>` reports the file it wrote and `git status` shows no env-file change.
+
+## 8. Production builds and deployment
+
+`vite build` runs in production mode and does not read `.env.development*`, so a plain build uses `defaultBrand` unless `VITE_BRAND` is set in the environment. For several brands use `<pkg-manager> brand build <a> <b>`, which writes `dist/<brand>/` per brand.
+
+Report to the human every deployment file that assumes a single `dist/` (Dockerfile `COPY`, CI artifact paths, nginx roots); changing how sites are deployed is their call.
+
+**Done when** each brand's build output contains that brand's distinguishing content (for example its title in `index.html`), and assets from the project's `public/` are present in every output.

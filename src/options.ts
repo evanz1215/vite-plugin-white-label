@@ -32,8 +32,8 @@ export const assertInside = (base: string, target: string): string => {
 
 export const resolveOptions = (
   options: BrandOptions,
-  env: Record<string, string>,
-  root = process.cwd(),
+  env: Record<string, string | undefined>,
+  root: string,
 ): ResolvedBrandOptions => {
   const envKey = options.envKey ?? DEFAULT_ENV_KEY;
   // brand 來自 env 檔或使用者設定,是 path.join 的直接輸入 → 邊界驗證

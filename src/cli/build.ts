@@ -32,7 +32,7 @@ export const buildBrands = async (opts: {
     console.log(
       `\n[vite-plugin-white-label] ======== build: ${brand} ========\n`,
     );
-    // defineBrandConfig 的 loadEnv 會讀 process.env,優先於 .env 檔
+    // plugin 的 loadEnv 會讀 process.env,優先於 .env 檔
     process.env[opts.envKey] = brand;
 
     await build({

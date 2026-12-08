@@ -22,7 +22,8 @@
     "vite-brand": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "docs"
   ],
   "scripts": {
     "build": "tsup",
@@ -47,7 +48,13 @@
     "node": ">=20.12"
   },
   "peerDependencies": {
+    "typescript": ">=5",
     "vite": ">=6"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
   },
   "dependencies": {
     "json5": "^2.2.3"

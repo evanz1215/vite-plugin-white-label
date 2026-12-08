@@ -1,67 +1,95 @@
-import {
-  defineConfig,
-  loadEnv,
-  mergeConfig,
-  type ConfigEnv,
-  type UserConfig,
-  type UserConfigExport,
-} from "vite";
+import path from "path";
+import { loadEnv, type Plugin, type UserConfig } from "vite";
 import { DEFAULT_ENV_KEY, resolveOptions } from "./options";
 import { aliasPlugin } from "./plugins/alias";
 import { shadowPlugin } from "./plugins/shadow";
 import { tailwindPlugin } from "./plugins/tailwind";
-import type { BrandOptions } from "./types";
+import type { BrandOptions, ResolvedBrandOptions } from "./types";
 
 export type { BrandOptions, BrandConfig } from "./types";
 
 /**
- * 包裝 Vite defineConfig:解析當前品牌、注入 white-label plugins。
- * 移植自 .xgi/core/vite/index.ts 的 useXgiDefineConfig
- * (原版 config 函式會被執行兩次的問題在此已修正:只 resolve 一次)。
+ * 以 Vite 的 root / envDir / mode 解析品牌設定,規則與 Vite 的 resolveConfig 一致。
  *
- * 使用方式:
+ * 這三者要等 Vite 合併完 CLI 參數(--root、--mode)與設定檔才確定,所以只能在
+ * config hook 裡解析。以 process.cwd() 為基準的話,從 monorepo 根目錄用
+ * `vite --root packages/app` 啟動、或專案自訂 envDir 時,會讀錯 env 檔、找錯 brands 目錄。
+ */
+const resolveContext = (
+  options: BrandOptions,
+  config: UserConfig,
+  mode: string,
+): ResolvedBrandOptions => {
+  const root = path.resolve(config.root ?? ".");
+  // Vite 6 的型別還沒有 envDir: false(不讀任何 env 檔,只看 process.env)
+  const { envDir } = config as { envDir?: string | false };
+
+  // loadEnv 預設只回傳 VITE_ 前綴的變數,自訂 envKey 必須當作 prefix 傳入,
+  // 否則 env[envKey] 永遠是 undefined,靜默 fallback 到 defaultBrand。
+  // 不可傳空字串 —— 那會把整個 process.env 灌進來。
+  const envKey = options.envKey ?? DEFAULT_ENV_KEY;
+  const env =
+    envDir === false
+      ? process.env
+      : loadEnv(mode, path.resolve(root, envDir ?? "."), envKey);
+
+  return resolveOptions(options, env, root);
+};
+
+/**
+ * White-label plugin:解析當前品牌,建立 shadow 目錄並注入 @brand 系列 alias。
+ *
  * ```ts
  * // vite.config.ts
- * export default defineBrandConfig(
- *   { aliases: { "@stores": "./src/stores" } },
- *   ({ mode }) => ({ plugins: [vue()] }),
- * );
+ * export default defineConfig({
+ *   plugins: [vue(), whiteLabel({ aliases: { "@stores": "./src/stores" } })],
+ * });
  * ```
  */
-export const defineBrandConfig = (
-  options: BrandOptions = {},
-  config: UserConfigExport = {},
-) =>
-  defineConfig(async (confEnv: ConfigEnv) => {
-    // loadEnv 預設只回傳 VITE_ 前綴的變數,自訂 envKey 必須當作 prefix 傳入,
-    // 否則 env[envKey] 永遠是 undefined,靜默 fallback 到 defaultBrand。
-    // 不可傳空字串 —— 那會把整個 process.env 灌進來。
-    const envKey = options.envKey ?? DEFAULT_ENV_KEY;
-    const env = loadEnv(confEnv.mode, process.cwd(), envKey);
-    const ctx = resolveOptions(options, env);
+export const whiteLabel = (options: BrandOptions = {}): Plugin[] => {
+  // 以下狀態每次設定解析都由 context 的 config hook 重設:同一組 plugin 實例可能
+  // 被用在多次解析上(以 inline config 傳入 plugin 後 dev server 重啟)
+  let ctx: ResolvedBrandOptions | undefined;
+  // shadow 建好後 resolve,tailwind plugin 以此排序(取代原本的輪詢 queue)
+  let shadowReady = Promise.resolve();
+  let onShadowReady = () => {};
+  let onShadowFailed: (err: unknown) => void = () => {};
 
-    // shadow 建好後 resolve,tailwind plugin 以此排序(取代原本的輪詢 queue)
-    let onShadowReady!: () => void;
-    let onShadowFailed!: (err: unknown) => void;
-    const shadowReady = new Promise<void>((res, rej) => {
-      onShadowReady = res;
-      onShadowFailed = rej;
-    });
-    // tailwind 關閉時沒有人 await,吸收掉以免變成 unhandled rejection
-    shadowReady.catch(() => {});
+  const getCtx = () => {
+    if (!ctx) {
+      throw new Error(
+        "[vite-plugin-white-label] 品牌設定尚未解析(config hook 還沒執行)",
+      );
+    }
+    return ctx;
+  };
 
-    const userConfig: UserConfig =
-      typeof config === "function" ? await config(confEnv) : await config;
+  return [
+    {
+      // 排在最前面:其餘 plugin 的 hook 都在它之後才執行
+      name: "vite-plugin-white-label:context",
+      enforce: "pre",
+      config(config, { mode }) {
+        ctx = resolveContext(options, config, mode);
+        shadowReady = new Promise<void>((res, rej) => {
+          onShadowReady = res;
+          onShadowFailed = rej;
+        });
+        // tailwind 關閉時沒有人 await,吸收掉以免變成 unhandled rejection
+        shadowReady.catch(() => {});
 
-    return mergeConfig(userConfig, {
-      // defineDev: false 時整個 define 都不放,讓使用者自己的 define.DEV 留著
-      ...(options.defineDev === false
-        ? {}
-        : { define: { DEV: confEnv.mode === "development" } }),
-      plugins: [
-        aliasPlugin(ctx),
-        shadowPlugin(ctx, onShadowReady, onShadowFailed),
-        tailwindPlugin(ctx, shadowReady),
-      ],
-    });
-  });
+        // defineDev: false 時整個 define 都不放,讓使用者自己的 define.DEV 留著
+        return options.defineDev === false
+          ? undefined
+          : { define: { DEV: mode === "development" } };
+      },
+    },
+    aliasPlugin(getCtx),
+    shadowPlugin(
+      getCtx,
+      () => onShadowReady(),
+      (err) => onShadowFailed(err),
+    ),
+    tailwindPlugin(getCtx, () => shadowReady),
+  ];
+};

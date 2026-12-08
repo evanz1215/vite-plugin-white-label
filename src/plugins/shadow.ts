@@ -286,7 +286,7 @@ export const createWatchHandler = (
 };
 
 export const shadowPlugin = (
-  ctx: ResolvedBrandOptions,
+  getCtx: () => ResolvedBrandOptions,
   onReady: () => void,
   onFailed: (err: unknown) => void,
 ): Plugin => {
@@ -305,6 +305,7 @@ export const shadowPlugin = (
      * public 不參與 extends:publicDir 只能指向單一目錄,無法像 shadow 逐檔合併。
      */
     config() {
+      const ctx = getCtx();
       const brandPublic = path.join(ctx.brandsDir, ctx.brand, "public");
       return statSync(brandPublic, { throwIfNoEntry: false })?.isDirectory()
         ? { publicDir: brandPublic }
@@ -312,6 +313,7 @@ export const shadowPlugin = (
     },
 
     async configResolved() {
+      const ctx = getCtx();
       try {
         brandConfig = readBrandConfig(ctx.brandsDir, ctx.brand);
         await createShadow(ctx, brandConfig);
@@ -323,6 +325,7 @@ export const shadowPlugin = (
     },
 
     configureServer(server) {
+      const ctx = getCtx();
       server.watcher.add(ctx.brandsDir);
       watch = createWatchHandler(ctx, brandConfig, {
         reload: async (runtimeFile) => {
@@ -358,6 +361,7 @@ export const shadowPlugin = (
      * (macOS 上同 inode 的變更會兩條路徑都發事件;框架無關,.vue/.tsx/css 通用)。
      */
     handleHotUpdate({ file }) {
+      const ctx = getCtx();
       const config = currentConfig();
       const brandDir = path.join(ctx.brandsDir, ctx.brand);
       const extendsDir = config.extends

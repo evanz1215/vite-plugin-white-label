@@ -7,10 +7,11 @@ import type { ResolvedBrandOptions } from "../types";
  * 移植自 .xgi/core/vite/plugins/xgi-plugin-alias。
  * 原版的專案私有 alias(@views、@stores…)不進套件,由使用者以 options.aliases 傳入。
  */
-export const aliasPlugin = (ctx: ResolvedBrandOptions): Plugin => ({
+export const aliasPlugin = (getCtx: () => ResolvedBrandOptions): Plugin => ({
   name: "vite-plugin-white-label:alias",
   enforce: "pre",
   config() {
+    const ctx = getCtx();
     return {
       resolve: {
         alias: {

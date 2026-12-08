@@ -26,23 +26,23 @@ pnpm add -D vite-plugin-white-label
 
 ```ts
 import vue from "@vitejs/plugin-vue";
-import { defineBrandConfig } from "vite-plugin-white-label";
+import { defineConfig } from "vite";
+import { whiteLabel } from "vite-plugin-white-label";
 
-export default defineBrandConfig(
-  {}, // ブランドオプション(下記「オプション」を参照)
-  ({ mode }) => ({
-    plugins: [vue()],
-  }),
-);
+export default defineConfig({
+  // ブランドオプションは whiteLabel({ ... }) に渡します(下記「オプション」を参照)
+  plugins: [vue(), whiteLabel()],
+});
 ```
 
 React プロジェクトではフレームワークプラグインを差し替えるだけで、それ以外は完全に同じです。
 
 ```ts
 import react from "@vitejs/plugin-react";
-import { defineBrandConfig } from "vite-plugin-white-label";
+import { defineConfig } from "vite";
+import { whiteLabel } from "vite-plugin-white-label";
 
-export default defineBrandConfig({}, { plugins: [react()] });
+export default defineConfig({ plugins: [react(), whiteLabel()] });
 ```
 
 ### 2. package.json に CLI script を追加
@@ -114,7 +114,7 @@ pnpm brand switch            # 対話メニュー(現在のブランドは表示
 pnpm brand switch client-a   # 直接切り替え
 ```
 
-env ファイル(デフォルト `.env.development`)の `VITE_BRAND` を書き換えます。他の変数はそのまま保持されます。
+env ファイル(デフォルト `.env.development`)の `VITE_BRAND` を書き換えます。他の変数はそのまま保持されます。`.env.development.local` が既に `VITE_BRAND` を定義している場合は、そちらを書き換えます——Vite はこのファイルを優先するため、`.env.development` に書いても反映されません。`--env-file` を明示した場合は常にその指定が優先されます。
 
 ### `create` — 新しいブランドの作成
 
@@ -125,6 +125,26 @@ pnpm brand create client-b -f base -i    # isolate モード:元ブランドを�
 ```
 
 継承モード(デフォルト)で作成されるのは「薄いブランド」——`extends` を指定した `config.jsonc` のみが作られ、上書きしたいファイルを後から追加していく形です。
+
+**ブランドごとの型チェック**:`tsc` / `vue-tsc` は Vite を経由しないため、shadow ディレクトリの合成結果が見えません。プロジェクトの tsconfig の `paths` が `@brand` 系の alias を特定のブランドディレクトリに直接向けている場合(例:`"@brand-components/*": ["./brands/base/components/*"]`)、型チェックは常にそのブランドだけを対象にします。この場合 `create` は `tsconfig.brand-<name>.json` も生成し、`paths` の複数 fallback で `extends` を再現します:
+
+```jsonc
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "paths": {
+      "@brand-components/*": [
+        "./brands/client-b/components/*", // ブランド自身の上書きファイルを優先
+        "./brands/base/components/*", // なければ継承元にフォールバック
+      ],
+    },
+  },
+}
+```
+
+ルートの `tsconfig.json` が `references` 構成であれば自動的に追加されます(`tsc -b` / `vue-tsc -b` で各ブランドを順にチェック)。コメントを含む場合は書き換えず、CLI が手動で追加するよう案内します。tsconfig がない、`paths` が `runtimeDir` を指している、またはファイルが既に存在する場合は何も生成しません。
+
+tsconfig は TypeScript 自身の API で読み込むため、`extends` 経由で継承された `paths`(共有の `tsconfig.base.json` やパッケージが提供する設定)も検出されます。これにはプロジェクトに `typescript` がインストールされている必要があります——オプションの peer dependency であり、未インストールの場合はこの処理をスキップします。
 
 ### `isolate` — 継承ブランドの独立化
 
@@ -163,29 +183,31 @@ $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 | `--out-dir`, `-o` | `dist`             | `build` の出力先ルート                |
 | `--config`, `-c`  | 自動検出           | `build` で使用する vite config のパス |
 
-## オプション(`defineBrandConfig` の第一引数)
+## オプション(`whiteLabel()` の引数)
 
 ```ts
-export default defineBrandConfig(
-  {
-    brandsDir: "./brands", // ブランドディレクトリ
-    runtimeDir: "./.runtime/brand", // シャドウ合成先ディレクトリ(.gitignore に追加すること)
-    envKey: "VITE_BRAND", // 現在のブランドを読み取る環境変数名
-    defaultBrand: "default", // 環境変数が未設定の場合のデフォルトブランド
-    ignore: [".DS_Store", "public/"], // シャドウに含めないファイル名・パス断片
-    tailwind: false, // Tailwind v3 preset の同期(v4 では不要、下記参照)
-    aliases: {
-      // プロジェクト固有の alias(任意)
-      "@stores": "./src/stores",
-    },
-  },
-  ({ mode }) => ({
-    plugins: [vue()],
-  }),
-);
+export default defineConfig({
+  plugins: [
+    vue(),
+    whiteLabel({
+      brandsDir: "./brands", // ブランドディレクトリ
+      runtimeDir: "./.runtime/brand", // シャドウ合成先ディレクトリ(.gitignore に追加すること)
+      envKey: "VITE_BRAND", // 現在のブランドを読み取る環境変数名
+      defaultBrand: "default", // 環境変数が未設定の場合のデフォルトブランド
+      ignore: [".DS_Store", "public/"], // シャドウに含めないファイル名・パス断片
+      tailwind: false, // Tailwind v3 preset の同期(v4 では不要、下記参照)
+      aliases: {
+        // プロジェクト固有の alias(任意)
+        "@stores": "./src/stores",
+      },
+    }),
+  ],
+});
 ```
 
 すべてのフィールドは省略可能で、上記はデフォルト値を示しています。
+
+相対パスは Vite の `root` を基準に解決され、ブランド変数は Vite の `envDir` にある現在の `mode` の env ファイルから読み込まれます——Vite 自身が使う場所と同じです。そのため、monorepo のルートから `vite --root packages/app` を実行する場合や、独自の `envDir` を設定している場合でも、追加の設定は不要です。
 
 ### 組み込み alias
 
@@ -249,7 +271,7 @@ v4 のテーマ設定は CSS ファイルそのものなので、シャドウデ
 各ブランドが独自の `tailwind.config.ts` を持つ場合はこちらを有効にします。
 
 ```ts
-defineBrandConfig({ tailwind: true } /* ... */);
+whiteLabel({ tailwind: true });
 // または出力先を変更:{ tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
@@ -292,13 +314,31 @@ dev モードでは Vite の `server.watcher` がリンクを維持し、HMR を
 - ブランド継承は1階層のみです。`extends` 先のブランドがさらに `extends` を持っていても再帰的には解決されません。
 - `runtimeDir`(デフォルト `.runtime/`)は生成物用のディレクトリです。`.gitignore` に追加してください。
 
+## `defineBrandConfig` からの移行
+
+`defineBrandConfig` は削除されました。プラグインは Vite の設定全体をラップしなくなりました。Vite 標準の `defineConfig` をそのまま使い、`plugins` に `whiteLabel()` を追加して、これまで第一引数に渡していたオプションをそこへ移してください。
+
+```ts
+// 変更前
+export default defineBrandConfig({ tailwind: true }, { plugins: [vue()] });
+
+// 変更後
+export default defineConfig({
+  plugins: [vue(), whiteLabel({ tailwind: true })],
+});
+```
+
 ## 0.1.0 へのアップグレード
 
 このリリースではパストラバーサルやデータ損失に関する複数の不具合を修正しました(詳細は [CHANGELOG.md](./CHANGELOG.md))。そのうち3件は破壊的変更です:
 
 - **`vite` peer dependency を `>=5` から `>=6` に引き上げ** — Vite 5 が非互換だと確認されたわけではなく、vitest 4 が Vite の `./module-runner` export を必要とするためテストできず、実際に検証できた範囲まで宣言を絞りました。
-- **ブランド名は `^[a-z0-9][a-z0-9-]*$` に一致する必要があります** — 大文字やアンダースコアを含むブランドディレクトリは CLI と `defineBrandConfig` の両方で拒否されるようになりました。
+- **ブランド名は `^[a-z0-9][a-z0-9-]*$` に一致する必要があります** — 大文字やアンダースコアを含むブランドディレクトリは CLI とプラグインの両方で拒否されるようになりました。
 - **`vite-brand build --out-dir` はプロジェクトルート外を指せなくなりました** — `emptyOutDir: true` を伴うため、ツリー外の出力先は元々危険でした。今後は黙って許可せず拒否します。
+
+## AI エージェント向け
+
+AI エージェントにこのプラグインを既存プロジェクトへ導入させる場合は、[`docs/ai-integration.md`](./docs/ai-integration.md) に従わせてください:導入手順を順番に並べ、各ステップに完了条件を付けています。この文書は npm パッケージにも同梱され、`node_modules/vite-plugin-white-label/docs/ai-integration.md` にあります。
 
 ## Examples
 

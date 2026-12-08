@@ -144,7 +144,7 @@ describe("shadowPlugin", () => {
     const { root, ctx, write, at, readRuntime, cleanup } = await setup();
 
     const onReady = vi.fn();
-    const plugin = shadowPlugin(ctx, onReady, vi.fn());
+    const plugin = shadowPlugin(() => ctx, onReady, vi.fn());
 
     // config:品牌沒有 public 目錄 → 不接管 publicDir
     expect((plugin.config as Function)()).toBeUndefined();
@@ -191,7 +191,11 @@ describe("shadowPlugin", () => {
 
   it("handleHotUpdate:brands / runtime 事件一律抑制(HMR 由 watcher 觸發),其餘不介入", async () => {
     const { ctx, at, cleanup } = await setup();
-    const plugin = shadowPlugin(ctx, () => {}, vi.fn());
+    const plugin = shadowPlugin(
+      () => ctx,
+      () => {},
+      vi.fn(),
+    );
     await (plugin.configResolved as Function)({}); // 載入 brandConfig(extends: base)
     const hot = plugin.handleHotUpdate as Function;
 
@@ -293,7 +297,11 @@ describe("transformIndexHtml", () => {
       JSON.stringify({ title: "</title><script>alert(1)</script>" }),
     );
 
-    const plugin = shadowPlugin(ctx, () => {}, vi.fn());
+    const plugin = shadowPlugin(
+      () => ctx,
+      () => {},
+      vi.fn(),
+    );
     await (plugin.configResolved as Function)({ mode: "development" });
 
     const out = html(plugin, "<title>=VITE_TITLE=</title>");
@@ -306,7 +314,11 @@ describe("transformIndexHtml", () => {
   it("同時支援 Vite 原生的 %VITE_TITLE% 佔位符", async () => {
     const { ctx, cleanup } = await setup();
 
-    const plugin = shadowPlugin(ctx, () => {}, vi.fn());
+    const plugin = shadowPlugin(
+      () => ctx,
+      () => {},
+      vi.fn(),
+    );
     await (plugin.configResolved as Function)({ mode: "development" });
 
     expect(html(plugin, "<title>%VITE_TITLE%</title>")).toBe(
@@ -328,7 +340,11 @@ describe("title escape 的屬性情境", () => {
       JSON.stringify({ title: "a' onload='alert(1)" }),
     );
 
-    const plugin = shadowPlugin(ctx, () => {}, vi.fn());
+    const plugin = shadowPlugin(
+      () => ctx,
+      () => {},
+      vi.fn(),
+    );
     await (plugin.configResolved as Function)({ mode: "development" });
 
     const out = (plugin.transformIndexHtml as Function)(

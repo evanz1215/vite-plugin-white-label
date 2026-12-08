@@ -31,7 +31,10 @@ describe("tailwindPlugin", () => {
 
     let ready!: () => void;
     const shadowReady = new Promise<void>((r) => (ready = r));
-    const plugin = tailwindPlugin(ctx, shadowReady);
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => shadowReady,
+    );
 
     let resolved = false;
     const p = (plugin.configResolved as Function)().then(
@@ -50,7 +53,10 @@ describe("tailwindPlugin", () => {
 
   it("品牌沒有設定檔:一律寫回空 preset(不保留前一個品牌的殘留)", async () => {
     const { ctx, presetPath, cleanup } = await setup();
-    const plugin = tailwindPlugin(ctx, Promise.resolve());
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
 
     await (plugin.configResolved as Function)();
     expect(readFileSync(presetPath, "utf8")).toBe("export default {};\n");
@@ -65,7 +71,10 @@ describe("tailwindPlugin", () => {
 
   it("tailwind: false 時完全不動作", async () => {
     const { ctx, root, cleanup } = await setup(false);
-    const plugin = tailwindPlugin(ctx, Promise.resolve());
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
 
     await (plugin.configResolved as Function)();
     const watcher = Object.assign(new EventEmitter(), { add: vi.fn() });
@@ -81,7 +90,10 @@ describe("tailwindPlugin", () => {
     const { ctx, write, presetPath, cleanup } = await setup();
     await write("brands/client/tailwind.config.ts", "export default { v: 1 };");
 
-    const plugin = tailwindPlugin(ctx, Promise.resolve());
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
     await (plugin.configResolved as Function)();
     expect(readFileSync(presetPath, "utf8")).toContain("v: 1");
 
@@ -124,7 +136,10 @@ describe("preset 殘留", () => {
     );
 
     const shadowReady = Promise.resolve();
-    const plugin = tailwindPlugin(ctx, shadowReady);
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => shadowReady,
+    );
 
     await (plugin.configResolved as Function)();
     expect(readFileSync(presetPath, "utf8")).toContain("theme");
@@ -147,7 +162,10 @@ describe("extends 的 tailwind 設定", () => {
       "export default { from: 'base' };",
     );
 
-    const plugin = tailwindPlugin(ctx, Promise.resolve());
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
     await (plugin.configResolved as Function)();
 
     expect(readFileSync(presetPath, "utf8")).toContain("base");
@@ -167,7 +185,10 @@ describe("extends 的 tailwind 設定", () => {
       "export default { from: 'client' };",
     );
 
-    const plugin = tailwindPlugin(ctx, Promise.resolve());
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
     await (plugin.configResolved as Function)();
 
     expect(readFileSync(presetPath, "utf8")).toContain("client");
@@ -180,7 +201,10 @@ describe("extends 的 tailwind 設定", () => {
     await write("brands/client/config.jsonc", `{ "extends": "base" }`);
     await write("brands/base/tailwind.config.ts", "export default { v: 1 };");
 
-    const plugin = tailwindPlugin(ctx, Promise.resolve());
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
     await (plugin.configResolved as Function)();
     expect(readFileSync(presetPath, "utf8")).toContain("v: 1");
 
@@ -210,7 +234,10 @@ describe("extends 的 tailwind 設定", () => {
       "export default { v: 2 };",
     );
 
-    const plugin = tailwindPlugin(ctx, Promise.resolve());
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
     await (plugin.configResolved as Function)();
     expect(readFileSync(presetPath, "utf8")).toContain("v: 1");
 

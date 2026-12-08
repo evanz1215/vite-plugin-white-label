@@ -26,23 +26,23 @@ pnpm add -D vite-plugin-white-label
 
 ```ts
 import vue from "@vitejs/plugin-vue";
-import { defineBrandConfig } from "vite-plugin-white-label";
+import { defineConfig } from "vite";
+import { whiteLabel } from "vite-plugin-white-label";
 
-export default defineBrandConfig(
-  {}, // 品牌選項(見下方「選項」)
-  ({ mode }) => ({
-    plugins: [vue()],
-  }),
-);
+export default defineConfig({
+  // 品牌選項放在 whiteLabel({ ... }) 裡,見下方「選項」
+  plugins: [vue(), whiteLabel()],
+});
 ```
 
 React 專案只是換掉框架 plugin,其餘完全相同:
 
 ```ts
 import react from "@vitejs/plugin-react";
-import { defineBrandConfig } from "vite-plugin-white-label";
+import { defineConfig } from "vite";
+import { whiteLabel } from "vite-plugin-white-label";
 
-export default defineBrandConfig({}, { plugins: [react()] });
+export default defineConfig({ plugins: [react(), whiteLabel()] });
 ```
 
 ### 2. 在 package.json 加入 CLI script
@@ -114,7 +114,7 @@ pnpm brand switch            # 互動選單(當前品牌會標示且不可選)
 pnpm brand switch client-a   # 直接切換
 ```
 
-改寫 env 檔(預設 `.env.development`)的 `VITE_BRAND`,其他變數保留不動。
+改寫 env 檔(預設 `.env.development`)的 `VITE_BRAND`,其他變數保留不動。若 `.env.development.local` 已定義 `VITE_BRAND`,則改寫該檔——Vite 讀取時它優先,寫 `.env.development` 不會生效。明確指定 `--env-file` 時一律以指定的為準。
 
 ### `create` — 建立新品牌
 
@@ -125,6 +125,26 @@ pnpm brand create client-b -f base -i    # isolate 模式:完整複製來源(不
 ```
 
 繼承模式(預設)建立的是「薄品牌」——只有一個 `config.jsonc` 標記 `extends`,之後把要覆蓋的檔案放進去即可。
+
+**各品牌的型別檢查**:`tsc` / `vue-tsc` 不經過 Vite,看不到 shadow 目錄的組合結果。如果專案 tsconfig 的 `paths` 把 `@brand` 系列 alias 直接指向某個品牌目錄(例如 `"@brand-components/*": ["./brands/base/components/*"]`),型別檢查就永遠只看那個品牌。這種情況下 `create` 會一併產生 `tsconfig.brand-<name>.json`,以 `paths` 的多重 fallback 重現 `extends`:
+
+```jsonc
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "paths": {
+      "@brand-components/*": [
+        "./brands/client-b/components/*", // 品牌自己的覆蓋檔優先
+        "./brands/base/components/*", // 沒有才退回來源品牌
+      ],
+    },
+  },
+}
+```
+
+根 `tsconfig.json` 是 `references` 結構時會自動加入(`tsc -b` / `vue-tsc -b` 即逐一檢查每個品牌);若它帶有註解則不會改寫,CLI 會提示你手動加入。專案沒有 tsconfig、`paths` 指向 `runtimeDir`、或檔案已存在時,不產生任何東西。
+
+tsconfig 是透過 TypeScript 自己的 API 讀取,所以經由 `extends` 繼承來的 `paths`(共用的 `tsconfig.base.json`、套件提供的設定)一樣偵測得到。這需要專案裝有 `typescript`——它是選用的 peer dependency,沒裝就略過這個步驟。
 
 ### `isolate` — 繼承品牌獨立化
 
@@ -163,29 +183,31 @@ $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 | `--out-dir`, `-o` | `dist`             | `build` 的輸出根目錄          |
 | `--config`, `-c`  | 自動尋找           | `build` 用的 vite config 路徑 |
 
-## 選項(`defineBrandConfig` 第一個參數)
+## 選項(`whiteLabel()` 的參數)
 
 ```ts
-export default defineBrandConfig(
-  {
-    brandsDir: "./brands", // 品牌目錄
-    runtimeDir: "./.runtime/brand", // shadow 合成目錄(記得加進 .gitignore)
-    envKey: "VITE_BRAND", // 讀取當前品牌的環境變數名
-    defaultBrand: "default", // 環境變數未設定時的預設品牌
-    ignore: [".DS_Store", "public/"], // 不進 shadow 的檔名/路徑片段
-    tailwind: false, // Tailwind v3 preset 同步(v4 不需要,見下方)
-    aliases: {
-      // 專案私有 alias(可選)
-      "@stores": "./src/stores",
-    },
-  },
-  ({ mode }) => ({
-    plugins: [vue()],
-  }),
-);
+export default defineConfig({
+  plugins: [
+    vue(),
+    whiteLabel({
+      brandsDir: "./brands", // 品牌目錄
+      runtimeDir: "./.runtime/brand", // shadow 合成目錄(記得加進 .gitignore)
+      envKey: "VITE_BRAND", // 讀取當前品牌的環境變數名
+      defaultBrand: "default", // 環境變數未設定時的預設品牌
+      ignore: [".DS_Store", "public/"], // 不進 shadow 的檔名/路徑片段
+      tailwind: false, // Tailwind v3 preset 同步(v4 不需要,見下方)
+      aliases: {
+        // 專案私有 alias(可選)
+        "@stores": "./src/stores",
+      },
+    }),
+  ],
+});
 ```
 
 所有欄位皆可省略,上面即預設值。
+
+相對路徑以 Vite 的 `root` 為基準,品牌變數則從 Vite 的 `envDir` 依當前 `mode` 讀取 env 檔——與 Vite 自己採用的位置相同。因此從 monorepo 根目錄執行 `vite --root packages/app`、或專案自訂了 `envDir`,都不需要額外設定。
 
 ### 內建 alias
 
@@ -249,7 +271,7 @@ v4 的主題設定就是 CSS 檔,shadow 目錄與繼承機制直接涵蓋,零設
 品牌各自帶 `tailwind.config.ts` 時開啟:
 
 ```ts
-defineBrandConfig({ tailwind: true } /* ... */);
+whiteLabel({ tailwind: true });
 // 或自訂輸出位置:{ tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
@@ -292,13 +314,31 @@ dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛�
 - 品牌繼承只有一層:`extends` 指向的品牌自己的 `extends` 不會被遞迴解析。
 - `runtimeDir`(預設 `.runtime/`)是產物目錄,請加進 `.gitignore`。
 
+## 從 `defineBrandConfig` 遷移
+
+`defineBrandConfig` 已移除。plugin 不再包住你的 Vite 設定:沿用 Vite 自己的 `defineConfig`,把 `whiteLabel()` 加進 `plugins`,原本第一個參數的選項改放進它裡面。
+
+```ts
+// 之前
+export default defineBrandConfig({ tailwind: true }, { plugins: [vue()] });
+
+// 之後
+export default defineConfig({
+  plugins: [vue(), whiteLabel({ tailwind: true })],
+});
+```
+
 ## 升級到 0.1.0
 
 此版本修掉數個路徑穿越與資料遺失缺陷(詳見 [CHANGELOG.md](./CHANGELOG.md))。其中三項是破壞性變更:
 
 - **`vite` peer dependency 從 `>=5` 收窄到 `>=6`** — 並非證實 vite 5 不相容,而是測試套件無法驗證 vite 5(vitest 4 需要 vite 的 `./module-runner` export),因此把宣告範圍收窄到實際測過的版本。
-- **品牌名必須符合 `^[a-z0-9][a-z0-9-]*$`** — 用大寫字母或底線命名的品牌目錄,現在會被 CLI 與 `defineBrandConfig` 拒絕。
+- **品牌名必須符合 `^[a-z0-9][a-z0-9-]*$`** — 用大寫字母或底線命名的品牌目錄,現在會被 CLI 與 plugin 拒絕。
 - **`vite-brand build --out-dir` 不能再解析到專案根目錄之外** — 它帶有 `emptyOutDir: true`,指到專案外的輸出路徑本來就有風險,現在會直接拒絕而非靜默允許。
+
+## 給 AI agent
+
+要讓 AI agent 把這個 plugin 接進既有專案時,請它照 [`docs/ai-integration.md`](./docs/ai-integration.md) 執行:依序列出導入步驟,每一步都附完成條件。這份文件也隨 npm 套件發佈,位於 `node_modules/vite-plugin-white-label/docs/ai-integration.md`。
 
 ## 範例
 
