@@ -10,13 +10,13 @@ Read the app dir's `vite.config.*`, `package.json`, `tsconfig*.json`, `.gitignor
 
 Stop and ask the human before going further if the project already switches look-and-feel at runtime (a theme chosen from a token, an API response, or the URL). This plugin picks the brand at build time, one build per brand; which concerns move to build time is a product decision.
 
-**Done when** you know: the Vite version (must be 6 or later), the framework plugin in use, whether a global `DEV` is already defined, which `@brand*` aliases already exist, and which env file holds local dev settings.
+**Done when** you know: the Vite version (must be 6 or later), the framework plugin in use, whether a global `DEV` is already defined, which `@brand*` aliases already exist, whether the Vite config sets `envDir`, and which env file holds local dev settings.
 
 ## 2. Install and wire the plugin
 
 1. Add `vite-plugin-white-label` as a devDependency with the project's package manager.
 2. In `vite.config.*`, keep the existing `defineConfig` and add `whiteLabel()` to `plugins`. Pass `{ defineDev: false }` when the project already defines `DEV` (the plugin's `DEV` would override it).
-3. Add `"brand": "vite-brand"` to `scripts`.
+3. Add `"brand": "vite-brand"` to `scripts`. When the Vite config sets `envDir`, add `--env-file <envDir>/.env.development.local` (the path relative to the app dir): the plugin reads env files from `envDir`, but the CLI resolves its env file from the current directory, so without the flag `switch` writes a file Vite never reads.
 
 **Done when** the dev server starts without config errors and `<pkg-manager> brand --help` prints the CLI usage.
 
