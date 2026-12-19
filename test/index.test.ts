@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
+import { realpathSync } from "fs";
 import os from "os";
 import path from "path";
 import { normalizePath, resolveConfig } from "vite";
@@ -197,7 +198,11 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
 
 describe("publicDir(經 Vite resolveConfig 實際解析)", () => {
   const setup = async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-public-"));
+    // Vite 會把使用者設定(或預設)的 publicDir 轉成真實路徑;Windows runner 的
+    // os.tmpdir() 是 8.3 短檔名(RUNNER~1),期望值也得用真實路徑才比得起來
+    const root = realpathSync.native(
+      await fs.mkdtemp(path.join(os.tmpdir(), "vpt-public-")),
+    );
     await fs.mkdir(path.join(root, "brands/with-public/public"), {
       recursive: true,
     });
