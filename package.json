@@ -45,7 +45,7 @@
   ],
   "license": "0BSD",
   "engines": {
-    "node": ">=20.12"
+    "node": ">=24"
   },
   "peerDependencies": {
     "typescript": ">=5",
