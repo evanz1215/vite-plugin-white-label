@@ -8,6 +8,7 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -22,11 +23,12 @@ jobs:
             exit 1
           fi
       - uses: pnpm/action-setup@v6
-      # 發佈流程帶有 id-token 權限,不使用快取以避開 cache poisoning
+      # 發佈流程帶有 id-token 權限,不使用快取以避開 cache poisoning。
+      # 不設 registry-url:它會寫入 _authToken=${NODE_AUTH_TOKEN},沒有 token 時只會留下
+      # 無法展開的佔位字串;pnpm 預設就發佈到 registry.npmjs.org,OIDC 也不需要它
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
