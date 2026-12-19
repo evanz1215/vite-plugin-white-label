@@ -1,0 +1,9 @@
+/* Brand design tokens: Tailwind v4 turns these into bg-brand, text-brand, ... */
+@theme {
+  --color-brand: #059669;
+  --color-brand-soft: #d1fae5;
+  --color-brand-ink: #ffffff;
+  /* font-display, rounded-card */
+  --font-display: ui-monospace, "Cascadia Code", Menlo, monospace;
+  --radius-card: 0;
+}

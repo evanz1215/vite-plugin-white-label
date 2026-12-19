@@ -122,6 +122,7 @@ Rewrites `VITE_BRAND` in the env file (default `.env.development`); other variab
 pnpm brand create                        # interactive: enter name, choose source
 pnpm brand create client-b --from base   # inheritance mode: only creates config.jsonc, add diff files later
 pnpm brand create client-b -f base -i    # isolate mode: fully copies the source (no extends set)
+pnpm brand create client-b -f base -t "Client B"  # page title for config.jsonc (default: the brand name)
 ```
 
 Inheritance mode (default) creates a "thin brand" — just a `config.jsonc` marking `extends`; add whichever files you need to override afterward.
@@ -235,6 +236,8 @@ Usage in index.html:
 <title>=VITE_TITLE=</title>
 ```
 
+Vite's own placeholder syntax `%VITE_TITLE%` is replaced the same way. A brand without a `title` uses the title of its `extends` brand.
+
 ### public directory
 
 When a brand has a `brands/<brand>/public` directory, it is automatically set as Vite's `publicDir` (taking precedence over `publicDir` in your vite config). Otherwise your vite config's setting is kept (or Vite's default `<root>/public` if unset). Public files shared by all brands can therefore stay in the project's own `public/`; only brands that need their own public create this directory.
@@ -260,9 +263,15 @@ The root CSS imports the runtime directory's copy using a relative path (`@impor
 
 ```css
 /* src/style.css */
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "../.runtime/brand/tailwind.css";
+
+/* scan the app and the active brand only */
+@source "../src";
+@source "../.runtime/brand";
 ```
+
+`source(none)` turns off Tailwind's automatic source detection, which would scan every brand under `brands/` and put all their classes into each brand's CSS. Listing the runtime directory with `@source` scans just the active brand (Tailwind skips gitignored directories unless they are listed explicitly), and new classes in brand files still hot-reload.
 
 A client brand that wants different colors just ships its own `tailwind.css` to override; if it doesn't, it automatically falls back to the `extends` brand's file. Editing tokens is hot-reloaded the same way. Note: the base brand must have this file (the import target must exist).
 
@@ -294,6 +303,13 @@ The plugin injects a global constant `DEV` (`mode === "development"`) that can b
 declare const DEV: boolean;
 ```
 
+A build replaces `DEV` with `false`, so code behind it is removed by the minifier. A static `import` at the top of a file is kept regardless: to leave a dev-only module out of production bundles, import it dynamically behind `DEV`:
+
+```ts
+// stripped from builds: DEV is false there, so the import is never reached
+const DebugPanel = DEV ? lazy(() => import("./DebugPanel")) : null;
+```
+
 ## How it works
 
 On startup, the files under `brands/<brand>` are **hard-linked** into `<runtimeDir>`; if the brand sets `extends`, files from the inherited brand are linked in only where the current brand hasn't overridden them. The `@brand` family of aliases point at this composed directory, so business code stays unaware of which brand is currently active.
@@ -312,6 +328,7 @@ In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the mod
 
 - `brands/` and `runtimeDir` must be on the **same filesystem partition** (a hard-link constraint); across partitions it automatically falls back to copying, but in that mode content changes are not automatically synced.
 - Brand inheritance is only one level deep: an `extends` brand's own `extends` is not resolved recursively.
+- Inheritance works file by file: a brand's file replaces the `extends` brand's file at the same path entirely. File contents are never merged, so a brand that overrides a JSON or CSS file has to carry everything it needs from it.
 - `runtimeDir` (default `.runtime/`) is a build artifact directory — add it to `.gitignore`.
 
 ## Migrating from `defineBrandConfig`
@@ -342,14 +359,31 @@ An agent adding this plugin to an existing project should follow [`docs/ai-integ
 
 ## Examples
 
-Working Vue and React demos live under [`examples/`](./examples), each with a `base` and a `client-a` brand (the latter overrides `Banner` and inherits `Footer` via `extends`) — a hands-on version of the Quick start above.
+Working Vue and React demos live under [`examples/`](./examples). Both are the same small site with three brands that look nothing alike, and between them they use every feature above:
+
+| Brand      | How it is built                                                                                                                                                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `base`     | The complete brand: a top-bar `Layout`, footer, logo, design tokens, `brand.json`, an empty `extra-router`                                                                                |
+| `client-a` | `extends: "base"`: its own `Layout` (large hero, floating pill navigation), logo, tokens and `brand.json`, plus a `/promo` page through `extra-router`; the footer is inherited from base |
+| `client-b` | Made with `vite-brand create client-b --from base --isolate`: a full copy with no `extends`, reworked into a dark sidebar layout with no footer, plus its own `public/favicon.svg`        |
+
+Where each feature is used:
+
+- `@brand-components` for the page layout and footer: `App` only renders `<Layout>`, so each brand decides the whole frame; `@brand-assets` for the logo, `@brand-router` for brand-only pages
+- `@brand/brand.json` for each brand's name, support email and feature flags; a flag adds the `/pricing` page, another shows a debug panel
+- Tailwind v4 `@theme` tokens in each brand's `tailwind.css`: colour, heading font and card corners (`bg-brand`, `font-display`, `rounded-card`, ...), so the shared pages change with the brand too
+- The `aliases` option (`@shared`), used from brand files too
+- `DEV`: the debug panel is loaded only on the dev server and is left out of builds
+- `config.jsonc` `title` for the tab title, and a brand `public/` for `client-b`'s favicon
+- Per-brand type checking: `tsconfig.app.json` points the `@brand` paths at `base`, and the `tsconfig.brand-<name>.json` files from `vite-brand create` check the other brands, so `pnpm typecheck` covers all three
 
 ```bash
-pnpm install
-cd examples/vue   # or examples/react
-pnpm dev
-pnpm brand switch client-a && pnpm dev   # see the brand change
-pnpm brand build base client-a           # batch build both brands
+pnpm install && pnpm build                # the examples use the plugin built from this repo
+cd examples/vue                           # or examples/react
+pnpm brand switch base && pnpm dev        # writes VITE_BRAND to .env.development
+pnpm brand switch client-a && pnpm dev    # see the brand change
+pnpm brand build base client-a client-b   # one site per brand in dist/<brand>/
+pnpm typecheck                            # type-check every brand
 ```
 
 ## License

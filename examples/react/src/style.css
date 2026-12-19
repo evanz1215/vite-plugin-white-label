@@ -1,0 +1,15 @@
+/*
+ * Only scan the app and the active brand (the runtime directory) for class
+ * names. Tailwind's automatic detection would scan every brand under brands/,
+ * so each brand's CSS would carry the other brands' classes too. The runtime
+ * directory is gitignored, which Tailwind only scans when listed explicitly.
+ */
+@import "tailwindcss" source(none);
+/*
+ * The active brand's design tokens. Tailwind resolves @import itself, so this
+ * is a relative path into the runtime directory, not a @brand alias.
+ */
+@import "../.runtime/brand/tailwind.css";
+
+@source "../src";
+@source "../.runtime/brand";

@@ -1,0 +1,9 @@
+{
+  "name": "Client A",
+  "tagline": "Overrides some files, inherits the rest from base",
+  "supportEmail": "help@client-a.example",
+  "features": {
+    "pricing": true,
+    "debugPanel": true
+  }
+}

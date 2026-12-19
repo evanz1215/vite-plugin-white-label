@@ -3,7 +3,12 @@ import { existsSync, statSync } from "fs";
 import path from "path";
 import type { Plugin } from "vite";
 import type { ResolvedBrandOptions, BrandConfig } from "../types";
-import { isIgnored, normalizePath, readBrandConfig } from "../options";
+import {
+  isIgnored,
+  normalizePath,
+  readBrandConfig,
+  resolveTitle,
+} from "../options";
 
 /**
  * Shadow plugin:建立並維護 .runtime/brand 硬連結合成目錄。
@@ -343,11 +348,12 @@ export const shadowPlugin = (
     },
 
     /**
-     * 以品牌 config.jsonc 的 title 取代標題佔位符。
+     * 以品牌 config.jsonc 的 title(沒有時沿用 extends 品牌的)取代標題佔位符。
+     * extends 的 config 每次重讀:dev 期間它也可能被改。
      * %VITE_TITLE% 是 Vite 原生語法(建議用法);=VITE_TITLE= 為相容保留。
      */
     transformIndexHtml(html) {
-      const title = currentConfig().title;
+      const title = resolveTitle(getCtx().brandsDir, currentConfig());
       if (!title) return html;
       const safe = escapeHtml(title);
       return html

@@ -1,4 +1,5 @@
 {
   "title": "Client A",
+  // Files client-a does not have (Footer.vue, ...) come from base
   "extends": "base",
 }

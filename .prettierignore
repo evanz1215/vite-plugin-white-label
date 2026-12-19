@@ -1,2 +1,5 @@
 dist/
 pnpm-lock.yaml
+# vite-plugin-white-label shadow directories: hard links into brands/, so
+# formatting them would write through to (or detach from) the brand files
+.runtime/

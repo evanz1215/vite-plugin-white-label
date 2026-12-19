@@ -56,9 +56,27 @@ export const resolveOptions = (
           ),
         }
       : false,
-    aliases: options.aliases ?? {},
+    aliases: resolveAliases(options.aliases ?? {}, root),
   };
 };
+
+/**
+ * 相對路徑(./、../ 開頭)以 Vite root 解析成絕對路徑;其餘(套件名、絕對路徑)原樣保留。
+ * Vite 不會解析 alias 的相對替換值:"./src/stores" 會被當成相對於「引用端檔案」,
+ * 建置直接失敗。
+ */
+const resolveAliases = (
+  aliases: Record<string, string>,
+  root: string,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(aliases).map(([find, replacement]) => [
+      find,
+      /^\.\.?(?:[\\/]|$)/.test(replacement)
+        ? path.resolve(root, replacement)
+        : replacement,
+    ]),
+  );
 
 /**
  * 讀取 brands/<brand>/config.jsonc(或 config.json),不存在則回傳 {}。
@@ -89,6 +107,19 @@ export const readBrandConfig = (
   }
   return {};
 };
+
+/**
+ * 品牌的頁面標題:自己沒有 title 時沿用 extends 品牌的 title,與檔案的繼承規則一致。
+ * 只往上一層(extends 本身不遞迴解析)。
+ */
+export const resolveTitle = (
+  brandsDir: string,
+  config: BrandConfig,
+): string | undefined =>
+  config.title ??
+  (config.extends
+    ? readBrandConfig(brandsDir, config.extends).title
+    : undefined);
 
 /** 統一使用 posix 分隔符,修掉 Windows 上 watcher 回傳 `\` 造成 replace 失效的問題 */
 export const normalizePath = (p: string) => p.replaceAll("\\", "/");

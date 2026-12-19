@@ -1,0 +1,8 @@
+@theme {
+  --color-brand: #e11d48;
+  --color-brand-soft: #ffe4e6;
+  --color-brand-ink: #ffffff;
+  /* font-display, rounded-card */
+  --font-display: Georgia, "Times New Roman", serif;
+  --radius-card: 1.5rem;
+}

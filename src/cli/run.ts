@@ -26,7 +26,8 @@ const HELP = `vite-brand <command>
 
 指令:
   switch [brand]              切換品牌(改寫 env 檔的品牌變數)
-  create [brand]              建立新品牌(--from/-f 來源;--isolate/-i 完整複製不繼承);
+  create [brand]              建立新品牌(--from/-f 來源;--isolate/-i 完整複製不繼承;
+                              --title/-t 頁面標題,預設為品牌名稱);
                               tsconfig 的 paths 指向品牌目錄時,一併產生 tsconfig.brand-<brand>.json
   isolate [brand]             將繼承品牌獨立成完整品牌
   build <brands..>            依序打包多個品牌,各自輸出到 <out-dir>/<brand>/
@@ -122,6 +123,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       "env-key": { type: "string", default: DEFAULT_ENV_KEY },
       from: { type: "string", short: "f" },
       isolate: { type: "boolean", short: "i", default: false },
+      title: { type: "string", short: "t" },
       "out-dir": { type: "string", short: "o", default: "dist" },
       config: { type: "string", short: "c" },
       help: { type: "boolean", short: "h", default: false },
@@ -179,6 +181,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       }
 
       case "create": {
+        const interactive = args[0] === undefined;
         const name = assertBrandName(
           args[0] ??
             (await ask(
@@ -200,7 +203,23 @@ export const run = async (argv: string[], io: RunIO = {}) => {
             })),
           ));
 
-        const created = await createBrand(ctx, name, from, values.isolate);
+        // 名稱是互動輸入的,標題也一併詢問;指令列模式不多問,維持可腳本化
+        const title =
+          values.title ??
+          (interactive
+            ? (await ask(
+                `請輸入頁面標題(直接 Enter 使用 ${name})`,
+                () => true,
+              )) || name
+            : name);
+
+        const created = await createBrand(
+          ctx,
+          name,
+          from,
+          values.isolate,
+          title,
+        );
         output.write(`\n${green("✔")} 品牌 ${name} 已建立(來源:${from})\n`);
         if (created.commentsLost) {
           output.write(`${yellow("!")} 來源 config.jsonc 的註解未能保留\n`);

@@ -11,9 +11,12 @@
 
 - `docs/ai-integration.md`: step-by-step integration procedure for AI agents, each step with a completion check; shipped in the npm package
 - `vite-brand create` generates `tsconfig.brand-<name>.json` when the project's tsconfig `paths` point the `@brand` aliases at a brand directory, so each brand's overrides are type-checked (`paths` fallbacks mirror `extends`). The file is added to the root `tsconfig.json` `references` when that file is plain JSON. The tsconfig is resolved with TypeScript's own API, so `paths` inherited through `extends` are detected; `typescript` is a new optional peer dependency, and the step is skipped when it is not installed
+- `vite-brand create --title/-t <title>` sets the new brand's page title (still the brand name by default). Interactive `create` (no name argument) now also asks for the title
 
 **Fixed**
 
+- A brand without a `title` left the `=VITE_TITLE=` / `%VITE_TITLE%` placeholder in `index.html` as is, even when its `extends` brand had a title. It now uses the `extends` brand's title, read on every request so dev-time edits show up
+- Relative paths in the `aliases` option (`"@stores": "./src/stores"`, as the README shows) were handed to Vite unresolved, so Vite looked for them next to the importing file and the build failed. Values starting with `./` or `../` are now resolved against Vite's `root`; package names and absolute paths are passed through unchanged
 - Relative `brandsDir` / `runtimeDir` / `tailwind.presetPath` and the brand env files were resolved from `process.cwd()` instead of Vite's `root` / `envDir`, so `vite --root packages/app` run from a monorepo root, or a project with a custom `envDir`, read the wrong env file and looked for brands in the wrong directory. They now follow Vite's resolved `root`, `envDir` and `mode` (including `--mode` and `mode` set in the config file)
 - `vite-brand switch` always wrote `.env.development`, so the switch silently had no effect when `.env.development.local` (which Vite gives precedence) also defined the brand variable. Without `--env-file`, the CLI now rewrites `.env.development.local` when it defines the variable, and reports which file was written
 

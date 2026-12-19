@@ -1,0 +1,5 @@
+{
+  // Created with `vite-brand create client-b --from base --isolate`: a full
+  // copy of base with no "extends", so later changes to base never reach it
+  "title": "Client B",
+}
