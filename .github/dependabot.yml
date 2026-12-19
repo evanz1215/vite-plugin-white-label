@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # 只追 GitHub Actions 的版本(npm 依賴維持手動升級,避免 PR 洪水)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      # 同一個月的 action 更新合成一個 PR
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
