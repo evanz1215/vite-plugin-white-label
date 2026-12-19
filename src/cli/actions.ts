@@ -102,12 +102,15 @@ export const switchBrand = (ctx: CliContext, brand: string) => {
  * create:建立新品牌。
  * - 繼承模式(預設):只建 config.jsonc { title, extends: from } 的薄品牌,差異檔之後再加
  * - isolate 模式:完整複製 from 品牌(含其 extends 一層的補檔),不設 extends
+ *
+ * @param title 新品牌的頁面標題,預設為品牌名稱
  */
 export const createBrand = async (
   ctx: CliContext,
   name: string,
   from: string,
   isolate: boolean,
+  title: string = name,
 ) => {
   assertBrandName(name);
   assertBrandName(from);
@@ -123,7 +126,7 @@ export const createBrand = async (
   await fs.mkdir(target, { recursive: true });
 
   if (!isolate) {
-    writeBrandConfig(ctx.brandsDir, name, { title: name, extends: from });
+    writeBrandConfig(ctx.brandsDir, name, { title, extends: from });
     return { commentsLost: false }; // 全新檔案,沒有註解可失
   }
 
@@ -137,7 +140,7 @@ export const createBrand = async (
     );
   }
 
-  const config: BrandConfig = { ...fromConfig, title: name };
+  const config: BrandConfig = { ...fromConfig, title };
   delete config.extends;
   return { commentsLost: writeBrandConfig(ctx.brandsDir, name, config) };
 };

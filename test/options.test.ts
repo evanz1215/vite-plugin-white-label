@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { normalizePath, readBrandConfig, resolveOptions } from "../src/options";
+import {
+  normalizePath,
+  readBrandConfig,
+  resolveOptions,
+  resolveTitle,
+} from "../src/options";
 
 describe("resolveOptions", () => {
   const root = "/proj";
@@ -58,7 +63,36 @@ describe("resolveOptions", () => {
     expect(ctx.brandsDir).toBe(path.resolve(root, "./skins"));
     expect(ctx.runtimeDir).toBe(path.resolve(root, "./.tmp/t"));
     expect(ctx.ignore).toEqual(["x/"]);
-    expect(ctx.aliases).toEqual({ "@stores": "./src/stores" });
+    expect(ctx.aliases).toEqual({
+      "@stores": path.resolve(root, "./src/stores"),
+    });
+  });
+
+  it("aliases:相對路徑以 root 解析,套件名與絕對路徑原樣保留", () => {
+    const abs = path.resolve(root, "abs/dir");
+    const ctx = resolveOptions(
+      {
+        aliases: {
+          "@up": "../shared",
+          "@dot": ".",
+          "@pkg": "lodash-es",
+          "@scoped": "@org/pkg",
+          "@abs": abs,
+          "@dotfile": ".hidden",
+        },
+      },
+      {},
+      root,
+    );
+
+    expect(ctx.aliases).toEqual({
+      "@up": path.resolve(root, "../shared"),
+      "@dot": path.resolve(root),
+      "@pkg": "lodash-es",
+      "@scoped": "@org/pkg",
+      "@abs": abs,
+      "@dotfile": ".hidden",
+    });
   });
 });
 
@@ -87,6 +121,26 @@ describe("readBrandConfig", () => {
     expect(readBrandConfig(brandsDir, "b")).toEqual({ title: "B" });
     expect(readBrandConfig(brandsDir, "c")).toEqual({});
     expect(readBrandConfig(brandsDir, "missing")).toEqual({});
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("resolveTitle", () => {
+  it("自己的 title 優先,沒有時沿用 extends 品牌的,都沒有回傳 undefined", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-title-"));
+    const brandsDir = path.join(root, "brands");
+    await fs.mkdir(path.join(brandsDir, "base"), { recursive: true });
+    await fs.writeFile(
+      path.join(brandsDir, "base/config.jsonc"),
+      `{ "title": "Base" }`,
+    );
+
+    expect(resolveTitle(brandsDir, { title: "A", extends: "base" })).toBe("A");
+    expect(resolveTitle(brandsDir, { extends: "base" })).toBe("Base");
+    expect(resolveTitle(brandsDir, {})).toBeUndefined();
+    // extends 品牌沒有 config 也不丟錯
+    expect(resolveTitle(brandsDir, { extends: "missing" })).toBeUndefined();
 
     await fs.rm(root, { recursive: true, force: true });
   });

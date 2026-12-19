@@ -122,6 +122,7 @@ pnpm brand switch client-a   # 直接切換
 pnpm brand create                        # 互動輸入名稱、選擇來源
 pnpm brand create client-b --from base   # 繼承模式:只建 config.jsonc,差異檔之後再加
 pnpm brand create client-b -f base -i    # isolate 模式:完整複製來源(不設 extends)
+pnpm brand create client-b -f base -t "Client B"  # 設定 config.jsonc 的頁面標題(預設為品牌名稱)
 ```
 
 繼承模式(預設)建立的是「薄品牌」——只有一個 `config.jsonc` 標記 `extends`,之後把要覆蓋的檔案放進去即可。
@@ -235,6 +236,8 @@ index.html 用法:
 <title>=VITE_TITLE=</title>
 ```
 
+Vite 原生的佔位符語法 `%VITE_TITLE%` 也會以同樣方式取代。品牌沒有設定 `title` 時,沿用 `extends` 品牌的標題。
+
 ### public 目錄
 
 品牌有 `brands/<brand>/public` 目錄時,會自動設為 Vite 的 `publicDir`(優先於 vite config 裡的 `publicDir`);沒有就沿用 vite config 的設定(未設定則為 Vite 預設的 `<root>/public`)。因此各品牌共用的 public 可以繼續放在專案自己的 `public/`,只有需要獨立 public 的品牌才建立這個目錄。
@@ -260,9 +263,15 @@ v4 的主題設定就是 CSS 檔,shadow 目錄與繼承機制直接涵蓋,零設
 
 ```css
 /* src/style.css */
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "../.runtime/brand/tailwind.css";
+
+/* 只掃描專案原始碼與當前品牌 */
+@source "../src";
+@source "../.runtime/brand";
 ```
+
+`source(none)` 關閉 Tailwind 的自動偵測:自動偵測會掃描 `brands/` 下所有品牌,讓每個品牌的 CSS 都帶著其他品牌的 class。以 `@source` 列出 runtime 目錄就只掃描當前品牌(Tailwind 預設略過 gitignore 的目錄,明確列出才會掃描),在品牌檔案新增 class 一樣會熱更新。
 
 客戶品牌要換色就放一份自己的 `tailwind.css` 覆蓋;沒放就自動沿用 `extends` 品牌的。編輯 token 一樣走 HMR 即時生效。注意:基底品牌必須有這個檔案(import 目標要存在)。
 
@@ -294,6 +303,13 @@ plugin 會注入全域常數 `DEV`(`mode === "development"`),可在業務程式�
 declare const DEV: boolean;
 ```
 
+打包時 `DEV` 會被替換成 `false`,其後的程式碼會被 minifier 移除。但檔案開頭的靜態 `import` 無論如何都會保留:只在開發時使用的模組,要在 `DEV` 判斷之後以動態 import 載入,才不會進到正式版:
+
+```ts
+// 打包時 DEV 為 false,這個 import 不會被執行,也就不會被打包
+const DebugPanel = DEV ? lazy(() => import("./DebugPanel")) : null;
+```
+
 ## 運作原理
 
 啟動時將 `brands/<brand>` 的檔案以 **hard link** 連進 `<runtimeDir>`;若品牌設定 `extends`,繼承品牌的檔案僅在「未被當前品牌覆蓋」時補鏈。`@brand` 系列 alias 指向合成後的目錄,業務程式碼因此對「當前是哪個品牌」無感。
@@ -312,6 +328,7 @@ dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛�
 
 - `brands/` 與 `runtimeDir` 必須位於**同一磁碟分割區**(hard link 限制);跨分割區時自動 fallback 為 copy,但該模式下內容修改不會自動同步。
 - 品牌繼承只有一層:`extends` 指向的品牌自己的 `extends` 不會被遞迴解析。
+- 繼承以檔案為單位:品牌的檔案會整份取代 `extends` 品牌同路徑的檔案,檔案內容不會合併;覆蓋 JSON 或 CSS 檔時,需要的內容都得自己帶齊。
 - `runtimeDir`(預設 `.runtime/`)是產物目錄,請加進 `.gitignore`。
 
 ## 從 `defineBrandConfig` 遷移
@@ -342,14 +359,31 @@ export default defineConfig({
 
 ## 範例
 
-[`examples/`](./examples) 下有可直接執行的 Vue 與 React demo,各自有 `base` 與 `client-a` 兩個品牌(後者覆蓋了 `Banner`,並透過 `extends` 沿用 `Footer`)— 是上方 Quick start 的實作版本。
+[`examples/`](./examples) 下有可直接執行的 Vue 與 React demo。兩者是同一個小網站、同樣三個外觀完全不同的品牌,合起來用到了上面所有功能:
+
+| 品牌       | 做法                                                                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `base`     | 完整的品牌:頂部導覽列的 `Layout`、footer、logo、設計 tokens、`brand.json`、空的 `extra-router`                                                       |
+| `client-a` | `extends: "base"`:有自己的 `Layout`(大型 hero、浮動膠囊選單)、logo、tokens 與 `brand.json`,並透過 `extra-router` 多一個 `/promo` 頁;footer 沿用 base |
+| `client-b` | 用 `vite-brand create client-b --from base --isolate` 建立:完整複製、沒有 `extends`,改成沒有 footer 的深色側邊欄版型,另有自己的 `public/favicon.svg` |
+
+各功能用在哪裡:
+
+- `@brand-components` 放版面與 footer:`App` 只渲染 `<Layout>`,整個頁框由各品牌決定;`@brand-assets` 放 logo,`@brand-router` 放品牌專屬頁面
+- `@brand/brand.json` 放各品牌的名稱、客服信箱與功能開關;一個開關決定有沒有 `/pricing` 頁,另一個決定是否顯示 debug 面板
+- 各品牌 `tailwind.css` 中的 Tailwind v4 `@theme` tokens:品牌色、標題字體與卡片圓角(`bg-brand`、`font-display`、`rounded-card`…),共用頁面也會跟著品牌變化
+- `aliases` 選項(`@shared`),品牌檔案裡也能用
+- `DEV`:debug 面板只在 dev server 載入,不會進到打包結果
+- `config.jsonc` 的 `title` 決定分頁標題;`client-b` 用品牌自己的 `public/` 提供 favicon
+- 每個品牌各自型別檢查:`tsconfig.app.json` 的 `@brand` paths 指向 `base`,其他品牌由 `vite-brand create` 產生的 `tsconfig.brand-<name>.json` 檢查,`pnpm typecheck` 一次涵蓋三個品牌
 
 ```bash
-pnpm install
-cd examples/vue   # 或 examples/react
-pnpm dev
-pnpm brand switch client-a && pnpm dev   # 觀察品牌切換效果
-pnpm brand build base client-a           # 批次打包兩個品牌
+pnpm install && pnpm build                # 範例使用本 repo 建置出的 plugin
+cd examples/vue                           # 或 examples/react
+pnpm brand switch base && pnpm dev        # 把 VITE_BRAND 寫進 .env.development
+pnpm brand switch client-a && pnpm dev    # 觀察品牌切換效果
+pnpm brand build base client-a client-b   # 每個品牌各產生一個網站到 dist/<brand>/
+pnpm typecheck                            # 對每個品牌做型別檢查
 ```
 
 ## License

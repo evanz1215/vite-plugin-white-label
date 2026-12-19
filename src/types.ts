@@ -11,7 +11,10 @@ export interface BrandOptions {
   ignore?: string[];
   /** Tailwind v3 品牌 preset 同步(v4 CSS-first 不需要,品牌 CSS 直接走 shadow)。預設 false */
   tailwind?: boolean | { presetPath?: string };
-  /** 額外注入的 resolve.alias(專案私有 alias 放這裡,套件只內建 @brand 系列) */
+  /**
+   * 額外注入的 resolve.alias(專案私有 alias 放這裡,套件只內建 @brand 系列)。
+   * ./ 或 ../ 開頭的值以 Vite root 解析;套件名與絕對路徑原樣使用。
+   */
   aliases?: Record<string, string>;
   /**
    * 是否注入全域常數 DEV(= mode === "development")。預設 true。
@@ -31,7 +34,7 @@ export interface ResolvedBrandOptions {
 
 /** brands/<name>/config.jsonc */
 export interface BrandConfig {
-  /** 頁面標題,取代 index.html 中的 =VITE_TITLE= */
+  /** 頁面標題,取代 index.html 中的 =VITE_TITLE=;沒有時沿用 extends 品牌的 title */
   title?: string;
   /** 繼承的品牌名稱 */
   extends?: string;

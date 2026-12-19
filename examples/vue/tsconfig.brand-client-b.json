@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.brand-client-b.tsbuildinfo",
+    "paths": {
+      "@brand/*": ["./brands/client-b/*"],
+      "@brand-components/*": ["./brands/client-b/components/*"],
+      "@brand-router/*": ["./brands/client-b/extra-router/*"],
+      "@brand-assets/*": ["./brands/client-b/assets/*"],
+      "@shared/*": ["./src/shared/*"]
+    }
+  }
+}

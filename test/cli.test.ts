@@ -468,15 +468,55 @@ describe("cli run", () => {
     // "AB" 不合法(大寫、太短)→ 重輸 "client-c";來源選單選 2(client)
     const out = await runCli(
       ["create", "-i", "--dir", ctx.brandsDir, "--env-file", ctx.envFile],
-      "AB\nclient-c\n2\n",
+      "AB\nclient-c\n2\nClient C\n",
     );
 
     expect(out).toContain("僅限小寫英數與 -");
+    expect(out).toContain("請輸入頁面標題(直接 Enter 使用 client-c)");
     const config = readBrandConfig(ctx.brandsDir, "client-c");
+    expect(config.title).toBe("Client C");
     expect(config.extends).toBeUndefined(); // isolate 不繼承
     expect(
       readFileSync(path.join(ctx.brandsDir, "client-c/views/Home.vue"), "utf8"),
     ).toBe("base-home"); // extends 一層補檔
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("create 互動:標題直接 Enter 使用品牌名稱", async () => {
+    const { root, ctx } = await setup();
+
+    await runCli(
+      ["create", "--dir", ctx.brandsDir, "--env-file", ctx.envFile],
+      "client-d\n1\n\n",
+    );
+
+    expect(readBrandConfig(ctx.brandsDir, "client-d").title).toBe("client-d");
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("create --title:指定頁面標題,指令列模式不詢問", async () => {
+    const { root, ctx } = await setup();
+
+    const out = await runCli([
+      "create",
+      "client-e",
+      "-f",
+      "base",
+      "-t",
+      "Client E",
+      "--dir",
+      ctx.brandsDir,
+      "--env-file",
+      ctx.envFile,
+    ]);
+
+    expect(out).not.toContain("請輸入頁面標題");
+    expect(readBrandConfig(ctx.brandsDir, "client-e")).toEqual({
+      title: "Client E",
+      extends: "base",
+    });
 
     await fs.rm(root, { recursive: true, force: true });
   });

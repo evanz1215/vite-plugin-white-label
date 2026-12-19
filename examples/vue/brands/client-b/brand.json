@@ -1,0 +1,9 @@
+{
+  "name": "Client B",
+  "tagline": "A self-contained copy of base",
+  "supportEmail": "care@client-b.example",
+  "features": {
+    "pricing": true,
+    "debugPanel": false
+  }
+}
