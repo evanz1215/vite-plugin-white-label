@@ -5,21 +5,38 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# 同一個 PR 連續推送時取消舊的執行;main 上的每次推送都跑完
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # peerDependencies 宣告 >=6,矩陣就要覆蓋到宣告的每個大版本
+        os: [ubuntu-latest]
         vite: ["6", "7", "8"]
-    name: vite ${{ matrix.vite }}
+        include:
+          # hard link、inode 比對與 EPERM/ENOTEMPTY 重試在 Windows(NTFS)上行為不同
+          - os: windows-latest
+            vite: "8"
+    name: vite ${{ matrix.vite }} (${{ matrix.os }})
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Pin vite ${{ matrix.vite }}
@@ -31,12 +48,31 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
+
+  # 端對端冒煙測試:用真的 Vite 與 CLI 把範例的每個品牌各打包一次
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Build Vue example (base, client-a)
+        working-directory: examples/vue
+        run: node ../../dist/cli.js build base client-a
+      - name: Build React example (base, client-a)
+        working-directory: examples/react
+        run: node ../../dist/cli.js build base client-a
