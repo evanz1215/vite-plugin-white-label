@@ -1,0 +1,26 @@
+{
+  // Type-checks src with the base brand. `vite-brand create` adds a
+  // tsconfig.brand-<name>.json for every other brand (paths fall back like
+  // "extends" does), and `typecheck` checks all of them through references.
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "types": ["vite/client"],
+    "paths": {
+      "@brand/*": ["./brands/base/*"],
+      "@brand-components/*": ["./brands/base/components/*"],
+      "@brand-router/*": ["./brands/base/extra-router/*"],
+      "@brand-assets/*": ["./brands/base/assets/*"],
+      "@shared/*": ["./src/shared/*"]
+    }
+  },
+  "include": ["src"]
+}

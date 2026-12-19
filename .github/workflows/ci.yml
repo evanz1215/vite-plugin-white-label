@@ -73,9 +73,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Build Vue example (base, client-a)
+      # 不需要先建出 .runtime:tsconfig 的 paths 指向品牌目錄,每個品牌各有一份 tsconfig
+      - name: Type-check the examples (every brand)
+        run: pnpm --filter "./examples/*" typecheck
+      - name: Build Vue example (base, client-a, client-b)
         working-directory: examples/vue
-        run: node ../../dist/cli.js build base client-a
-      - name: Build React example (base, client-a)
+        run: node ../../dist/cli.js build base client-a client-b
+      - name: Build React example (base, client-a, client-b)
         working-directory: examples/react
-        run: node ../../dist/cli.js build base client-a
+        run: node ../../dist/cli.js build base client-a client-b

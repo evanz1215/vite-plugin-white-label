@@ -140,6 +140,23 @@ describe("createShadowHandler", () => {
 });
 
 describe("shadowPlugin", () => {
+  it("transformIndexHtml:品牌沒有 title 時沿用 extends 品牌的,並反映 dev 期間的修改", async () => {
+    const { ctx, write, cleanup } = await setup();
+    await write("brands/base/config.jsonc", `{ "title": "Base" }`);
+    await write("brands/client/config.jsonc", `{ "extends": "base" }`);
+
+    const plugin = shadowPlugin(() => ctx, vi.fn(), vi.fn());
+    await (plugin.configResolved as Function)({ mode: "development" });
+    const html = () =>
+      (plugin.transformIndexHtml as Function)("<title>%VITE_TITLE%</title>");
+
+    expect(html()).toBe("<title>Base</title>");
+    await write("brands/base/config.jsonc", `{ "title": "Base 2" }`);
+    expect(html()).toBe("<title>Base 2</title>");
+
+    await cleanup();
+  });
+
   it("configResolved 建 shadow 並通知 ready;configureServer 掛上 watcher 維護連結", async () => {
     const { root, ctx, write, at, readRuntime, cleanup } = await setup();
 

@@ -122,6 +122,7 @@ env ファイル(デフォルト `.env.development`)の `VITE_BRAND` を書き�
 pnpm brand create                        # 対話形式で名前入力・元ブランド選択
 pnpm brand create client-b --from base   # 継承モード:config.jsonc のみ作成、差分ファイルは後で追加
 pnpm brand create client-b -f base -i    # isolate モード:元ブランドを完全コピー(extends は設定しない)
+pnpm brand create client-b -f base -t "Client B"  # config.jsonc のページタイトルを指定(デフォルトはブランド名)
 ```
 
 継承モード(デフォルト)で作成されるのは「薄いブランド」——`extends` を指定した `config.jsonc` のみが作られ、上書きしたいファイルを後から追加していく形です。
@@ -235,6 +236,8 @@ index.html での使用例:
 <title>=VITE_TITLE=</title>
 ```
 
+Vite 標準のプレースホルダー構文 `%VITE_TITLE%` も同様に置換されます。`title` を持たないブランドは、`extends` 先ブランドのタイトルを引き継ぎます。
+
 ### public ディレクトリ
 
 ブランドに `brands/<brand>/public` ディレクトリがある場合、自動的に Vite の `publicDir` として設定されます(vite config の `publicDir` より優先)。ない場合は vite config の設定がそのまま使われます(未設定なら Vite のデフォルト `<root>/public`)。そのため全ブランド共通の public はプロジェクト自身の `public/` に置いたままにでき、独自の public が必要なブランドだけがこのディレクトリを作成します。
@@ -260,9 +263,15 @@ v4 のテーマ設定は CSS ファイルそのものなので、シャドウデ
 
 ```css
 /* src/style.css */
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "../.runtime/brand/tailwind.css";
+
+/* アプリのソースと現在のブランドだけをスキャン */
+@source "../src";
+@source "../.runtime/brand";
 ```
+
+`source(none)` は Tailwind の自動検出を無効にします。自動検出は `brands/` 配下のすべてのブランドをスキャンするため、各ブランドの CSS に他ブランドのクラスも含まれてしまいます。`@source` で runtime ディレクトリを指定すると現在のブランドだけがスキャンされ(Tailwind は gitignore されたディレクトリを明示的に指定された場合のみスキャンします)、ブランドファイルに追加したクラスも HMR で反映されます。
 
 クライアントブランドで配色を変えたい場合は、独自の `tailwind.css` を配置すれば上書きされます。配置しなければ `extends` 先のブランドのファイルを自動的に引き継ぎます。トークンの編集も同様に HMR で即座に反映されます。注意:ベースブランドには必ずこのファイルが必要です(import 先が存在している必要があるため)。
 
@@ -294,6 +303,13 @@ export default {
 declare const DEV: boolean;
 ```
 
+ビルド時に `DEV` は `false` に置換され、その後ろのコードは minifier によって削除されます。ただしファイル先頭の静的 `import` は常に残ります。開発時専用のモジュールを本番バンドルから外すには、`DEV` の判定の後で動的 import してください:
+
+```ts
+// ビルドでは DEV が false なので、この import は実行されずバンドルにも含まれない
+const DebugPanel = DEV ? lazy(() => import("./DebugPanel")) : null;
+```
+
 ## 仕組み
 
 起動時に `brands/<brand>` 配下のファイルを **ハードリンク** で `<runtimeDir>` に接続します。ブランドが `extends` を設定している場合、継承先ブランドのファイルは「現在のブランドで上書きされていない」場合にのみリンクされます。`@brand` 系の alias はこの合成後のディレクトリを指すため、業務コードは「現在どのブランドか」を意識する必要がありません。
@@ -312,6 +328,7 @@ dev モードでは Vite の `server.watcher` がリンクを維持し、HMR を
 
 - `brands/` と `runtimeDir` は **同一のファイルシステムパーティション** 上に存在する必要があります(ハードリンクの制約)。パーティションをまたぐ場合は自動的にコピーへフォールバックしますが、そのモードではファイル内容の変更が自動的に同期されません。
 - ブランド継承は1階層のみです。`extends` 先のブランドがさらに `extends` を持っていても再帰的には解決されません。
+- 継承はファイル単位です:ブランドのファイルは `extends` 先ブランドの同じパスのファイルを丸ごと置き換え、内容はマージされません。JSON や CSS を上書きする場合は、必要な内容をすべて含めてください。
 - `runtimeDir`(デフォルト `.runtime/`)は生成物用のディレクトリです。`.gitignore` に追加してください。
 
 ## `defineBrandConfig` からの移行
@@ -342,14 +359,31 @@ AI エージェントにこのプラグインを既存プロジェクトへ導�
 
 ## Examples
 
-[`examples/`](./examples) に Vue と React の動作する demo があります。それぞれ `base` と `client-a` の2ブランドを持ち(`client-a` は `Banner` を上書きし、`extends` で `Footer` を継承)、上記 Quick start を実際に動かせる形にしたものです。
+[`examples/`](./examples) に Vue と React の動作する demo があります。どちらも同じ小さなサイトで、見た目がまったく異なる3つのブランドを持ち、合わせて上記のすべての機能を使っています:
+
+| ブランド   | 作り方                                                                                                                                                                            |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `base`     | 完全なブランド:トップバーの `Layout`、footer、logo、デザイントークン、`brand.json`、空の `extra-router`                                                                           |
+| `client-a` | `extends: "base"`:独自の `Layout`(大きな hero、浮いたピル型ナビゲーション)、logo、トークン、`brand.json` を持ち、`extra-router` で `/promo` ページを追加。footer は base を継承   |
+| `client-b` | `vite-brand create client-b --from base --isolate` で作成:`extends` のない完全なコピーを、footer のないダークなサイドバーレイアウトに作り替え、独自の `public/favicon.svg` を持つ |
+
+各機能の使用箇所:
+
+- `@brand-components` はレイアウトと footer。`App` は `<Layout>` を描画するだけなので、ページの枠全体を各ブランドが決める。`@brand-assets` は logo、`@brand-router` はブランド専用ページ
+- `@brand/brand.json` は各ブランドの名前、サポートメール、機能フラグ。フラグの1つで `/pricing` ページを追加し、もう1つで debug パネルを表示
+- 各ブランドの `tailwind.css` にある Tailwind v4 `@theme` トークン:ブランドカラー、見出しフォント、カードの角丸(`bg-brand`、`font-display`、`rounded-card` など)。共通ページもブランドに合わせて変わる
+- `aliases` オプション(`@shared`)、ブランドファイルからも使用
+- `DEV`:debug パネルは dev server でのみ読み込まれ、ビルドには含まれない
+- タブのタイトルは `config.jsonc` の `title`、`client-b` の favicon はブランド独自の `public/`
+- ブランドごとの型チェック:`tsconfig.app.json` の `@brand` paths は `base` を指し、他のブランドは `vite-brand create` が生成した `tsconfig.brand-<name>.json` でチェック。`pnpm typecheck` で3ブランドすべてを確認
 
 ```bash
-pnpm install
-cd examples/vue   # または examples/react
-pnpm dev
-pnpm brand switch client-a && pnpm dev   # ブランド切り替えを確認
-pnpm brand build base client-a           # 2ブランドを一括ビルド
+pnpm install && pnpm build                # examples はこのリポジトリでビルドした plugin を使用
+cd examples/vue                           # または examples/react
+pnpm brand switch base && pnpm dev        # VITE_BRAND を .env.development に書き込む
+pnpm brand switch client-a && pnpm dev    # ブランドの切り替えを確認
+pnpm brand build base client-a client-b   # ブランドごとに dist/<brand>/ へサイトを出力
+pnpm typecheck                            # すべてのブランドを型チェック
 ```
 
 ## License

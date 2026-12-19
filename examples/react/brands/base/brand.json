@@ -1,0 +1,9 @@
+{
+  "name": "Base App",
+  "tagline": "The brand every client starts from",
+  "supportEmail": "support@base.example",
+  "features": {
+    "pricing": false,
+    "debugPanel": true
+  }
+}
