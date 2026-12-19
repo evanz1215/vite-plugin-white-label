@@ -10,7 +10,7 @@ A framework-agnostic (Vue / React) white-label / multi-brand system for Vite, bu
 - 📦 **Batch multi-brand build** — one command outputs every brand as its own fully deployable site
 - 🔧 **CLI management tool** — interactive switching, creation, and isolation of brands
 
-> Requirements: Node >= 20.12, Vite >= 6. Zero dependencies except `json5`.
+> Requirements: Node >= 24, Vite >= 6. Zero dependencies except `json5`.
 
 ## Install
 

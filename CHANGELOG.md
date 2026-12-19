@@ -5,6 +5,7 @@
 **Breaking**
 
 - `defineBrandConfig` is removed. The package is now a regular Vite plugin: keep Vite's own `defineConfig` and add `whiteLabel(options)` to `plugins` (the options are what used to be `defineBrandConfig`'s first argument). See "Migrating from `defineBrandConfig`" in the README
+- Node.js requirement raised from `>=20.12` to `>=24` (Node 20 is end-of-life; CI now tests Node 24 only, so the declared range matches what's tested). The build output also targets `node24`
 
 **Added**
 
