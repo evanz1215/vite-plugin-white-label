@@ -6,11 +6,11 @@ export default defineConfig([
     format: ["esm", "cjs"],
     dts: true,
     clean: true,
-    target: "node20",
+    target: "node24",
   },
   {
     entry: { cli: "src/cli/index.ts" },
     format: ["esm"],
-    target: "node20",
+    target: "node24",
   },
 ]);
