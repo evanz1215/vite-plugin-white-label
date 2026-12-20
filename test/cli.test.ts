@@ -97,6 +97,26 @@ describe("cli actions", () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it("createBrand 繼承模式:來源本身有 extends → 複製來源的檔案並改繼承其上層", async () => {
+    const { root, ctx } = await setup();
+
+    // 繼承只解析一層:若設成 extends: client,base 的 views/Home.vue 會整個消失
+    const created = await createBrand(ctx, "client-c", "client", false, "C");
+
+    expect(created.extends).toBe("base");
+    expect(readBrandConfig(ctx.brandsDir, "client-c")).toEqual({
+      title: "C",
+      extends: "base",
+    });
+    const read = (rel: string) =>
+      readFileSync(path.join(ctx.brandsDir, "client-c", rel), "utf8");
+    expect(read("components/Logo.vue")).toBe("client-logo"); // 來源自己的檔案
+    // 上層的檔案不複製,照常透過 extends 繼承
+    expect(existsSync(path.join(ctx.brandsDir, "client-c/views"))).toBe(false);
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
   it("createBrand isolate 模式:完整複製含 extends 補檔,不設 extends", async () => {
     const { root, ctx } = await setup();
 
@@ -326,9 +346,68 @@ describe("writeBrandTsconfig", () => {
 
     await fs.rm(root, { recursive: true, force: true });
   });
+
+  it("create -f 來源本身有 extends:提示改繼承上層,tsconfig 以上層為 fallback", async () => {
+    const { root } = await setup();
+    await fs.writeFile(
+      path.join(root, "tsconfig.json"),
+      `{ "compilerOptions": { "paths": { "@brand/*": ["./brands/base/*"] } } }`,
+    );
+
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      const out = await runCli(["create", "client-c", "-f", "client"]);
+      expect(out).toContain("client 本身繼承自 base");
+      expect(out).toContain("client-c 改為繼承 base");
+    } finally {
+      process.chdir(cwd);
+    }
+
+    expect(
+      readJson(path.join(root, "tsconfig.brand-client-c.json")).compilerOptions
+        .paths,
+    ).toEqual({ "@brand/*": ["./brands/client-c/*", "./brands/base/*"] });
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
 });
 
 describe("cli run", () => {
+  it("listBrands 略過名稱不合法的目錄(共用品牌 package 的 node_modules)", async () => {
+    const { root, ctx } = await setup();
+    await fs.mkdir(path.join(ctx.brandsDir, "node_modules/vue"), {
+      recursive: true,
+    });
+    await fs.mkdir(path.join(ctx.brandsDir, ".cache"));
+
+    expect((await listBrands(ctx.brandsDir)).map((t) => t.name)).toEqual([
+      "base",
+      "client",
+    ]);
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("互動詢問時輸入已結束 → 丟錯而不是無限重問", async () => {
+    const { root, ctx } = await setup();
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let printed = "";
+    output.on("data", (c) => (printed += c));
+    input.end(); // stdin 已關閉(CI、管線)
+
+    await expect(
+      run(["switch", "--dir", ctx.brandsDir, "--env-file", ctx.envFile], {
+        input,
+        output,
+      }),
+    ).rejects.toThrow("輸入已結束");
+    expect(printed.match(/無效的選項/g)).toBeNull();
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
   it("無指令或 --help 印出用法", async () => {
     expect(await runCli([])).toContain("vite-brand <command>");
     expect(await runCli(["--help"])).toContain("vite-brand <command>");

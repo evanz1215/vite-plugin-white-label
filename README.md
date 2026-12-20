@@ -127,6 +127,8 @@ pnpm brand create client-b -f base -t "Client B"  # page title for config.jsonc 
 
 Inheritance mode (default) creates a "thin brand" — just a `config.jsonc` marking `extends`; add whichever files you need to override afterward.
 
+Inheritance is only one level deep, so when the source brand has an `extends` of its own (`-f client-a` where `client-a` extends `base`), `create` copies the source brand's own files and sets `extends` to the source's parent (`base`) instead. The new brand starts out the same as the source, but later edits to the source no longer carry over; the CLI says so when this happens.
+
 **Per-brand type checking**: `tsc` / `vue-tsc` do not go through Vite, so they cannot see the composed shadow directory. If your tsconfig `paths` point the `@brand` aliases straight at one brand's directory (e.g. `"@brand-components/*": ["./brands/base/components/*"]`), type checking only ever sees that brand. In that case `create` also generates `tsconfig.brand-<name>.json`, which reproduces `extends` with `paths` fallbacks:
 
 ```jsonc
@@ -172,7 +174,7 @@ VITE_BRAND=client-a vite build               # macOS / Linux
 $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 ```
 
-> Note: production mode does not read `.env.development`, so when running bare `vite build` the brand must be given via the environment variable — omitting it falls back to the `default` brand. Also, the positional argument of `vite build <name>` is Vite's "project root", not the brand name — the brand name can only be passed to `vite-brand build`.
+> Note: production mode does not read `.env.development`, so when running bare `vite build` the brand must be given via the environment variable — omitting it falls back to `defaultBrand` (`default` unless set). If that brand directory doesn't exist, the build stops with an error that lists the available brands. Also, the positional argument of `vite build <name>` is Vite's "project root", not the brand name — the brand name can only be passed to `vite-brand build`.
 
 ### Common options
 
@@ -310,6 +312,31 @@ A build replaces `DEV` with `false`, so code behind it is removed by the minifie
 const DebugPanel = DEV ? lazy(() => import("./DebugPanel")) : null;
 ```
 
+## Monorepos (pnpm workspaces)
+
+Every path is resolved against each app's own Vite `root`, so in a workspace each app keeps its own `.runtime/` and env file and can have a different active brand. Two layouts work.
+
+**Each app has its own `brands/`**: nothing to configure. Run the CLI from the app's directory, which package scripts do for you: `pnpm --filter web brand switch client-a`. Run from the workspace root, it looks for `./brands` there and reports that no brands were found.
+
+**Apps share one brands package** (e.g. `packages/brands`):
+
+```ts
+// apps/web/vite.config.ts
+whiteLabel({ brandsDir: "../../packages/brands" });
+```
+
+```jsonc
+// apps/web/package.json
+"scripts": { "brand": "vite-brand --dir ../../packages/brands" }
+```
+
+- Give the brands package its own dependencies for what the brand files import, e.g. `vue` and `vue-router` as `peerDependencies` plus `devDependencies`. The build doesn't need them, because the hard links live under each app's `.runtime/` and imports resolve from the app. `tsc` / `vue-tsc` check the files where they are, though, and pnpm's strict layout hides the app's `node_modules` from them (`Cannot find module 'vue-router'`).
+- Point the tsconfig `paths` at the shared directory (`"@brand/*": ["../../packages/brands/base/*"]`). `create` writes `tsconfig.brand-<name>.json` only into the app it ran in; another app that type-checks the new brand needs its own copy.
+- The Tailwind v4 setup is unchanged: `@source "../.runtime/brand"` points at the app's own runtime directory.
+- The brands package and the apps must be on the same partition for hard links, which holds inside one repository.
+
+Different apps can build in parallel. Brands of the **same** app cannot, since they share one `runtimeDir`: build them with `vite-brand build a b c` (sequential), not as parallel tasks in a task runner (Turborepo, Nx, `pnpm -r --parallel`).
+
 ## How it works
 
 On startup, the files under `brands/<brand>` are **hard-linked** into `<runtimeDir>`; if the brand sets `extends`, files from the inherited brand are linked in only where the current brand hasn't overridden them. The `@brand` family of aliases point at this composed directory, so business code stays unaware of which brand is currently active.
@@ -327,7 +354,7 @@ In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the mod
 ## Limitations
 
 - `brands/` and `runtimeDir` must be on the **same filesystem partition** (a hard-link constraint); across partitions it automatically falls back to copying, but in that mode content changes are not automatically synced.
-- Brand inheritance is only one level deep: an `extends` brand's own `extends` is not resolved recursively.
+- Brand inheritance is only one level deep: an `extends` brand's own `extends` is not resolved recursively. The plugin warns when it finds one; `vite-brand isolate <brand>` turns the middle brand into a self-contained one.
 - Inheritance works file by file: a brand's file replaces the `extends` brand's file at the same path entirely. File contents are never merged, so a brand that overrides a JSON or CSS file has to carry everything it needs from it.
 - `runtimeDir` (default `.runtime/`) is a build artifact directory — add it to `.gitignore`.
 

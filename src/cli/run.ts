@@ -77,8 +77,15 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       lineIter = rl[Symbol.asyncIterator]();
     }
     output.write(q);
-    const { value } = await lineIter!.next();
-    return value ?? "";
+    const { value, done } = await lineIter!.next();
+    // 輸入已關閉(CI、管線)時不能回傳空字串:選單會判定無效並無限重問
+    if (done) {
+      output.write("\n");
+      throw new Error(
+        "輸入已結束,無法互動詢問;請改用指令參數(見 vite-brand --help)",
+      );
+    }
+    return value;
   };
 
   /** 數字選單(inquirer list 的原生替代);disabled 項照列但不可選 */
@@ -221,6 +228,13 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           title,
         );
         output.write(`\n${green("✔")} 品牌 ${name} 已建立(來源:${from})\n`);
+        if (!values.isolate && created.extends !== from) {
+          output.write(
+            `${yellow("!")} ${from} 本身繼承自 ${created.extends},繼承只支援一層:` +
+              `已複製 ${from} 的檔案,${name} 改為繼承 ${created.extends}` +
+              `(之後 ${from} 的修改不會自動帶到 ${name})\n`,
+          );
+        }
         if (created.commentsLost) {
           output.write(`${yellow("!")} 來源 config.jsonc 的註解未能保留\n`);
         }
@@ -228,7 +242,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           process.cwd(),
           ctx.brandsDir,
           name,
-          values.isolate ? undefined : from,
+          created.extends,
         );
         if (tsconfig?.referenced) {
           output.write(

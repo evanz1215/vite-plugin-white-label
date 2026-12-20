@@ -127,6 +127,8 @@ pnpm brand create client-b -f base -t "Client B"  # config.jsonc のページタ
 
 継承モード(デフォルト)で作成されるのは「薄いブランド」——`extends` を指定した `config.jsonc` のみが作られ、上書きしたいファイルを後から追加していく形です。
 
+継承は1階層のみのため、コピー元のブランド自身が `extends` を持つ場合(`client-a` が `base` を継承しているときの `-f client-a` など)、`create` はコピー元ブランド自身のファイルをコピーし、`extends` をコピー元の親(`base`)に設定します。新しいブランドは作成時点ではコピー元と同じ内容ですが、以降のコピー元の変更は反映されません。この場合は CLI がその旨を表示します。
+
 **ブランドごとの型チェック**:`tsc` / `vue-tsc` は Vite を経由しないため、shadow ディレクトリの合成結果が見えません。プロジェクトの tsconfig の `paths` が `@brand` 系の alias を特定のブランドディレクトリに直接向けている場合(例:`"@brand-components/*": ["./brands/base/components/*"]`)、型チェックは常にそのブランドだけを対象にします。この場合 `create` は `tsconfig.brand-<name>.json` も生成し、`paths` の複数 fallback で `extends` を再現します:
 
 ```jsonc
@@ -172,7 +174,7 @@ VITE_BRAND=client-a vite build               # macOS / Linux
 $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 ```
 
-> 注意:production モードでは `.env.development` を読み込まないため、`vite build` を直接実行する場合はブランドを環境変数で指定する必要があります。指定しない場合は `default` ブランドにフォールバックします。また `vite build <name>` の位置引数は Vite の「プロジェクトルート」であり、ブランド名ではありません——ブランド名を渡せるのは `vite-brand build` のみです。
+> 注意:production モードでは `.env.development` を読み込まないため、`vite build` を直接実行する場合はブランドを環境変数で指定する必要があります。指定しない場合は `defaultBrand`(未設定なら `default`)にフォールバックします。そのブランドのディレクトリが存在しない場合、ビルドは利用可能なブランドを一覧表示するエラーで停止します。また `vite build <name>` の位置引数は Vite の「プロジェクトルート」であり、ブランド名ではありません——ブランド名を渡せるのは `vite-brand build` のみです。
 
 ### 共通オプション
 
@@ -310,6 +312,31 @@ declare const DEV: boolean;
 const DebugPanel = DEV ? lazy(() => import("./DebugPanel")) : null;
 ```
 
+## モノレポ(pnpm workspace)
+
+すべてのパスは各アプリ自身の Vite `root` を基準に解決されるため、workspace 内の各アプリはそれぞれ独自の `.runtime/` と env ファイルを持ち、別々のブランドを使えます。次の2つの構成に対応しています。
+
+**アプリごとに `brands/` を持つ**:追加の設定は不要です。CLI はアプリのディレクトリで実行します。package script 経由なら自動的にそうなります:`pnpm --filter web brand switch client-a`。workspace のルートで直接実行すると、ルートの `./brands` を探してブランドが見つからないと報告します。
+
+**複数のアプリで1つのブランドパッケージを共有する**(例:`packages/brands`):
+
+```ts
+// apps/web/vite.config.ts
+whiteLabel({ brandsDir: "../../packages/brands" });
+```
+
+```jsonc
+// apps/web/package.json
+"scripts": { "brand": "vite-brand --dir ../../packages/brands" }
+```
+
+- ブランドパッケージには、ブランドファイルが import する依存を自身で宣言してください(例:`vue`、`vue-router` を `peerDependencies` と `devDependencies` の両方に)。ビルドには不要です。ハードリンクは各アプリの `.runtime/` 配下にあり、import はアプリから解決されるためです。ただし `tsc` / `vue-tsc` はファイルを元の場所で検査するので、pnpm の厳格な構成ではアプリの `node_modules` が見えません(`Cannot find module 'vue-router'`)。
+- tsconfig の `paths` は共有ディレクトリを指すようにします(`"@brand/*": ["../../packages/brands/base/*"]`)。`create` が `tsconfig.brand-<name>.json` を生成するのは実行したアプリだけです。他のアプリで新しいブランドを型チェックするには、それぞれに用意してください。
+- Tailwind v4 の設定は変更不要です。`@source "../.runtime/brand"` はアプリ自身のランタイムディレクトリを指します。
+- ハードリンクのため、ブランドパッケージと各アプリは同じパーティションに置く必要があります。1つのリポジトリ内であれば通常は満たされます。
+
+異なるアプリは並列にビルドできます。**同じ**アプリの複数ブランドは `runtimeDir` を共有するため並列にはできません。タスクランナー(Turborepo、Nx、`pnpm -r --parallel`)で並列タスクに分けず、`vite-brand build a b c`(順次)でビルドしてください。
+
 ## 仕組み
 
 起動時に `brands/<brand>` 配下のファイルを **ハードリンク** で `<runtimeDir>` に接続します。ブランドが `extends` を設定している場合、継承先ブランドのファイルは「現在のブランドで上書きされていない」場合にのみリンクされます。`@brand` 系の alias はこの合成後のディレクトリを指すため、業務コードは「現在どのブランドか」を意識する必要がありません。
@@ -327,7 +354,7 @@ dev モードでは Vite の `server.watcher` がリンクを維持し、HMR を
 ## 制限事項
 
 - `brands/` と `runtimeDir` は **同一のファイルシステムパーティション** 上に存在する必要があります(ハードリンクの制約)。パーティションをまたぐ場合は自動的にコピーへフォールバックしますが、そのモードではファイル内容の変更が自動的に同期されません。
-- ブランド継承は1階層のみです。`extends` 先のブランドがさらに `extends` を持っていても再帰的には解決されません。
+- ブランド継承は1階層のみです。`extends` 先のブランドがさらに `extends` を持っていても再帰的には解決されません。その場合プラグインは警告を出します。`vite-brand isolate <ブランド>` で中間のブランドを独立したブランドにできます。
 - 継承はファイル単位です:ブランドのファイルは `extends` 先ブランドの同じパスのファイルを丸ごと置き換え、内容はマージされません。JSON や CSS を上書きする場合は、必要な内容をすべて含めてください。
 - `runtimeDir`(デフォルト `.runtime/`)は生成物用のディレクトリです。`.gitignore` に追加してください。
 

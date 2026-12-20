@@ -127,6 +127,8 @@ pnpm brand create client-b -f base -t "Client B"  # 設定 config.jsonc 的頁�
 
 繼承模式(預設)建立的是「薄品牌」——只有一個 `config.jsonc` 標記 `extends`,之後把要覆蓋的檔案放進去即可。
 
+繼承只有一層,所以來源品牌自己也有 `extends` 時(例如 `-f client-a`,而 `client-a` 繼承 `base`),`create` 會改為複製來源品牌自己的檔案,並把 `extends` 設成來源的上層(`base`)。新品牌一開始和來源相同,但之後對來源的修改不會再帶過來;遇到這種情況 CLI 會提示。
+
 **各品牌的型別檢查**:`tsc` / `vue-tsc` 不經過 Vite,看不到 shadow 目錄的組合結果。如果專案 tsconfig 的 `paths` 把 `@brand` 系列 alias 直接指向某個品牌目錄(例如 `"@brand-components/*": ["./brands/base/components/*"]`),型別檢查就永遠只看那個品牌。這種情況下 `create` 會一併產生 `tsconfig.brand-<name>.json`,以 `paths` 的多重 fallback 重現 `extends`:
 
 ```jsonc
@@ -172,7 +174,7 @@ VITE_BRAND=client-a vite build               # macOS / Linux
 $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 ```
 
-> 注意:production 模式不會讀 `.env.development`,所以裸跑 `vite build` 時品牌必須由環境變數指定;沒指定會 fallback 到 `default` 品牌。另外 `vite build <name>` 的位置參數是 Vite 的「專案根目錄」而不是品牌名稱——品牌名稱只能給 `vite-brand build`。
+> 注意:production 模式不會讀 `.env.development`,所以裸跑 `vite build` 時品牌必須由環境變數指定;沒指定會 fallback 到 `defaultBrand`(未設定時為 `default`)。該品牌目錄不存在時,建置會直接停止,並在錯誤中列出可用的品牌。另外 `vite build <name>` 的位置參數是 Vite 的「專案根目錄」而不是品牌名稱——品牌名稱只能給 `vite-brand build`。
 
 ### 通用選項
 
@@ -310,6 +312,31 @@ declare const DEV: boolean;
 const DebugPanel = DEV ? lazy(() => import("./DebugPanel")) : null;
 ```
 
+## Monorepo(pnpm workspace)
+
+所有路徑都以各 app 自己的 Vite `root` 為基準,所以在 workspace 裡每個 app 各有自己的 `.runtime/` 與 env 檔,可以各自使用不同的品牌。以下兩種結構都可行。
+
+**每個 app 各有自己的 `brands/`**:不需要額外設定。CLI 要在 app 的目錄執行,透過 package script 執行時 pnpm 會自動處理:`pnpm --filter web brand switch client-a`。若在 workspace 根目錄直接執行,它會去找根目錄的 `./brands`,並回報找不到任何品牌。
+
+**多個 app 共用一個品牌 package**(例如 `packages/brands`):
+
+```ts
+// apps/web/vite.config.ts
+whiteLabel({ brandsDir: "../../packages/brands" });
+```
+
+```jsonc
+// apps/web/package.json
+"scripts": { "brand": "vite-brand --dir ../../packages/brands" }
+```
+
+- 品牌 package 要自己宣告品牌檔案 import 的依賴,例如把 `vue`、`vue-router` 同時列在 `peerDependencies` 與 `devDependencies`。建置本身不需要:hard link 建在各 app 的 `.runtime/` 底下,import 會從 app 解析。但 `tsc` / `vue-tsc` 是在檔案原本的位置檢查,pnpm 的嚴格結構讓它們看不到 app 的 `node_modules`(`Cannot find module 'vue-router'`)。
+- tsconfig 的 `paths` 改指向共用目錄(`"@brand/*": ["../../packages/brands/base/*"]`)。`create` 只會在執行它的那個 app 產生 `tsconfig.brand-<name>.json`;其他 app 要檢查新品牌的型別,需要各自補一份。
+- Tailwind v4 的設定不用改:`@source "../.runtime/brand"` 指向的是 app 自己的 runtime 目錄。
+- 品牌 package 與各 app 必須在同一個分割區(hard link 的限制),同一個 repo 內通常都成立。
+
+不同 app 可以平行建置;**同一個** app 的多個品牌不行,因為它們共用同一個 `runtimeDir`。請用 `vite-brand build a b c`(依序建置),不要在 task runner(Turborepo、Nx、`pnpm -r --parallel`)裡拆成平行的 task。
+
 ## 運作原理
 
 啟動時將 `brands/<brand>` 的檔案以 **hard link** 連進 `<runtimeDir>`;若品牌設定 `extends`,繼承品牌的檔案僅在「未被當前品牌覆蓋」時補鏈。`@brand` 系列 alias 指向合成後的目錄,業務程式碼因此對「當前是哪個品牌」無感。
@@ -327,7 +354,7 @@ dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛�
 ## 限制
 
 - `brands/` 與 `runtimeDir` 必須位於**同一磁碟分割區**(hard link 限制);跨分割區時自動 fallback 為 copy,但該模式下內容修改不會自動同步。
-- 品牌繼承只有一層:`extends` 指向的品牌自己的 `extends` 不會被遞迴解析。
+- 品牌繼承只有一層:`extends` 指向的品牌自己的 `extends` 不會被遞迴解析。遇到這種設定時 plugin 會發出警告;可用 `vite-brand isolate <品牌>` 把中間那個品牌獨立成完整品牌。
 - 繼承以檔案為單位:品牌的檔案會整份取代 `extends` 品牌同路徑的檔案,檔案內容不會合併;覆蓋 JSON 或 CSS 檔時,需要的內容都得自己帶齊。
 - `runtimeDir`(預設 `.runtime/`)是產物目錄,請加進 `.gitignore`。
 
