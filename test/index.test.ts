@@ -69,6 +69,7 @@ describe("shadowReady", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-ready-"));
     await fs.mkdir(path.join(root, "occupied"));
     await fs.writeFile(path.join(root, "occupied/precious.txt"), "keep");
+    await fs.mkdir(path.join(root, "brands/base"), { recursive: true });
 
     const plugins = whiteLabel({
       runtimeDir: "occupied",
@@ -253,6 +254,8 @@ describe("DEV 常數(經 Vite resolveConfig 實際解析)", () => {
 
   it("預設注入 DEV = (mode === development),並蓋過使用者自己的 define.DEV", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-dev-"));
+    // 未設定品牌時使用 "default",品牌目錄必須存在
+    await fs.mkdir(path.join(root, "brands/default"), { recursive: true });
 
     expect((await resolveIn(root, {}, user)).define?.DEV).toBe(true);
     expect(
@@ -264,6 +267,8 @@ describe("DEV 常數(經 Vite resolveConfig 實際解析)", () => {
 
   it("defineDev: false 時不注入,使用者自己的 define.DEV 保留", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-dev-"));
+    // 未設定品牌時使用 "default",品牌目錄必須存在
+    await fs.mkdir(path.join(root, "brands/default"), { recursive: true });
 
     expect(
       (await resolveIn(root, { defineDev: false }, user)).define?.DEV,

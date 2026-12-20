@@ -13,8 +13,16 @@
 - `vite-brand create` generates `tsconfig.brand-<name>.json` when the project's tsconfig `paths` point the `@brand` aliases at a brand directory, so each brand's overrides are type-checked (`paths` fallbacks mirror `extends`). The file is added to the root `tsconfig.json` `references` when that file is plain JSON. The tsconfig is resolved with TypeScript's own API, so `paths` inherited through `extends` are detected; `typescript` is a new optional peer dependency, and the step is skipped when it is not installed
 - `vite-brand create --title/-t <title>` sets the new brand's page title (still the brand name by default). Interactive `create` (no name argument) now also asks for the title
 
+**Changed**
+
+- The plugin now stops with an error when the active brand's directory, or its `extends` brand's directory, does not exist. Before, it built an empty runtime directory, so the only sign was a list of unresolvable `.runtime/brand/...` imports; this happened with a bare `vite build` (production mode does not read `.env.development`, so the brand fell back to `default`). The error lists the available brands
+- The plugin warns when an `extends` brand has an `extends` of its own, since inheritance is one level deep and the upper brand's files are not included
+
 **Fixed**
 
+- `vite-brand create <name> -f <source>` (inheritance mode) set `extends: <source>` even when the source brand itself extends another brand. Inheritance is one level deep, so the new brand silently lost the upper brand's files and its build failed. It now copies the source brand's own files and extends the source's parent instead, prints a notice, and the generated `tsconfig.brand-<name>.json` falls back to that parent
+- The CLI's brand menus listed every directory under `brandsDir`, including `node_modules` when the brands directory is itself a workspace package. Only directories whose names are valid brand names are listed now
+- An interactive CLI prompt with no more input (stdin closed, as in CI) repeated "invalid choice" forever. It now stops with an error that points to the command-line arguments
 - A brand without a `title` left the `=VITE_TITLE=` / `%VITE_TITLE%` placeholder in `index.html` as is, even when its `extends` brand had a title. It now uses the `extends` brand's title, read on every request so dev-time edits show up
 - Relative paths in the `aliases` option (`"@stores": "./src/stores"`, as the README shows) were handed to Vite unresolved, so Vite looked for them next to the importing file and the build failed. Values starting with `./` or `../` are now resolved against Vite's `root`; package names and absolute paths are passed through unchanged
 - Relative `brandsDir` / `runtimeDir` / `tailwind.presetPath` and the brand env files were resolved from `process.cwd()` instead of Vite's `root` / `envDir`, so `vite --root packages/app` run from a monorepo root, or a project with a custom `envDir`, read the wrong env file and looked for brands in the wrong directory. They now follow Vite's resolved `root`, `envDir` and `mode` (including `--mode` and `mode` set in the config file)

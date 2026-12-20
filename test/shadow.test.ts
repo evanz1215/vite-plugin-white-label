@@ -46,6 +46,56 @@ describe("createShadow", () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it("品牌不存在 → 丟出列出可用品牌的錯誤,且不動 runtime 目錄", async () => {
+    const { root } = await setup();
+    const ctx = resolveOptions({}, {}, root); // 沒設品牌 → "default"
+    // 品牌目錄同時是 package 時會有 node_modules,不能列為品牌
+    await fs.mkdir(path.join(root, "brands/node_modules"));
+
+    await expect(createShadow(ctx, {})).rejects.toThrow(
+      /找不到品牌「default」.*可用的品牌:base, client/,
+    );
+    expect(existsSync(ctx.runtimeDir)).toBe(false);
+
+    const noDir = resolveOptions({ brandsDir: "./nope" }, {}, root);
+    await expect(createShadow(noDir, {})).rejects.toThrow("找不到品牌目錄");
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("extends 指向不存在的品牌 → 丟錯", async () => {
+    const { root, ctx } = await setup();
+
+    await expect(createShadow(ctx, { extends: "ghost" })).rejects.toThrow(
+      "extends 指向不存在的品牌「ghost」",
+    );
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("extends 品牌本身也有 extends → 警告只繼承一層,仍照常建立", async () => {
+    const { root, ctx } = await setup();
+    await fs.writeFile(
+      path.join(root, "brands/base/config.jsonc"),
+      `{ "extends": "client" }`,
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      await createShadow(ctx, { extends: "base" });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("「base」本身繼承自「client」"),
+      );
+      expect(existsSync(path.join(ctx.runtimeDir, "views/Home.vue"))).toBe(
+        true,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
   it("無 extends 時只鋪當前品牌", async () => {
     const { root, ctx } = await setup();
 

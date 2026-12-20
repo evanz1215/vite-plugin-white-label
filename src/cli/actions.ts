@@ -8,6 +8,7 @@ import path from "path";
 import {
   assertBrandName,
   DEFAULT_IGNORE,
+  isBrandName,
   isIgnored,
   normalizePath,
   readBrandConfig,
@@ -25,7 +26,7 @@ export const listBrands = async (brandsDir: string) => {
   if (!existsSync(brandsDir)) return [];
   const entries = await fs.readdir(brandsDir, { withFileTypes: true });
   return entries
-    .filter((e) => e.isDirectory())
+    .filter((e) => e.isDirectory() && isBrandName(e.name))
     .map((e) => ({
       name: e.name,
       config: readBrandConfig(brandsDir, e.name),
@@ -101,9 +102,13 @@ export const switchBrand = (ctx: CliContext, brand: string) => {
 /**
  * create:建立新品牌。
  * - 繼承模式(預設):只建 config.jsonc { title, extends: from } 的薄品牌,差異檔之後再加
+ *   - from 本身也有 extends 時,繼承只解析一層,extends: from 會漏掉 from 的上層檔案
+ *     → 改為複製 from 自己的檔案,並直接繼承 from 的上層(效果等同 from,但之後 from
+ *     的修改不會再流到新品牌)
  * - isolate 模式:完整複製 from 品牌(含其 extends 一層的補檔),不設 extends
  *
  * @param title 新品牌的頁面標題,預設為品牌名稱
+ * @returns extends 為新品牌實際繼承的品牌(isolate 時為 undefined)
  */
 export const createBrand = async (
   ctx: CliContext,
@@ -123,16 +128,17 @@ export const createBrand = async (
     throw new Error(`來源品牌不存在:${from}`);
   }
 
+  const fromConfig = readBrandConfig(ctx.brandsDir, from);
   await fs.mkdir(target, { recursive: true });
 
-  if (!isolate) {
+  if (!isolate && !fromConfig.extends) {
     writeBrandConfig(ctx.brandsDir, name, { title, extends: from });
-    return { commentsLost: false }; // 全新檔案,沒有註解可失
+    // 全新檔案,沒有註解可失
+    return { commentsLost: false, extends: from as string | undefined };
   }
 
-  const fromConfig = readBrandConfig(ctx.brandsDir, from);
   await copyBrandFiles(path.join(ctx.brandsDir, from), target, true);
-  if (fromConfig.extends) {
+  if (isolate && fromConfig.extends) {
     await copyBrandFiles(
       path.join(ctx.brandsDir, fromConfig.extends),
       target,
@@ -140,9 +146,13 @@ export const createBrand = async (
     );
   }
 
+  // 繼承模式走到這裡代表 from 有上層:沿用 from 的 extends,新品牌就是兩層而非三層
   const config: BrandConfig = { ...fromConfig, title };
-  delete config.extends;
-  return { commentsLost: writeBrandConfig(ctx.brandsDir, name, config) };
+  if (isolate) delete config.extends;
+  return {
+    commentsLost: writeBrandConfig(ctx.brandsDir, name, config),
+    extends: config.extends,
+  };
 };
 
 /**
