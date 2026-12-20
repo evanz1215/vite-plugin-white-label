@@ -1,9 +1,10 @@
 import fs from "fs/promises";
-import { existsSync, statSync } from "fs";
+import { existsSync, readdirSync, statSync } from "fs";
 import path from "path";
 import type { Plugin } from "vite";
 import type { ResolvedBrandOptions, BrandConfig } from "../types";
 import {
+  isBrandName,
   isIgnored,
   normalizePath,
   readBrandConfig,
@@ -86,8 +87,56 @@ const linkFile = async (src: string, dest: string) => {
   }
 };
 
+const isDir = (p: string) =>
+  statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+/**
+ * 品牌與 extends 目錄必須存在。不擋的話 runtime 目錄會是空的,錯誤只會以一堆
+ * 「找不到 .runtime/brand/...」出現,看不出原因是品牌沒設好(常見於 build 讀的是
+ * .env.production,而品牌只寫在 .env.development)。
+ *
+ * extends 品牌本身的 extends 不會被解析(只繼承一層),發警告而非丟錯:
+ * 鏈上更上層的檔案若沒被用到,建置仍然正常。
+ */
+const checkBrandDirs = (
+  ctx: ResolvedBrandOptions,
+  brandConfig: BrandConfig,
+) => {
+  if (!isDir(ctx.brandsDir)) {
+    throw new Error(
+      `[vite-plugin-white-label] 找不到品牌目錄:${ctx.brandsDir}`,
+    );
+  }
+  if (!isDir(path.join(ctx.brandsDir, ctx.brand))) {
+    const brands = readdirSync(ctx.brandsDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && isBrandName(e.name))
+      .map((e) => e.name);
+    throw new Error(
+      `[vite-plugin-white-label] 找不到品牌「${ctx.brand}」(${ctx.brandsDir})。` +
+        `可用的品牌:${brands.join(", ") || "(無)"}。` +
+        `品牌取自目前 mode 的 env 檔(build 預設讀 .env.production,不會讀 .env.development),` +
+        `未設定時使用 defaultBrand;也可改用 vite-brand build <brand> 建置。`,
+    );
+  }
+  if (!brandConfig.extends) return;
+  if (!isDir(path.join(ctx.brandsDir, brandConfig.extends))) {
+    throw new Error(
+      `[vite-plugin-white-label] 品牌「${ctx.brand}」的 extends 指向不存在的品牌「${brandConfig.extends}」`,
+    );
+  }
+  const upper = readBrandConfig(ctx.brandsDir, brandConfig.extends).extends;
+  if (upper) {
+    console.warn(
+      `[vite-plugin-white-label] 「${brandConfig.extends}」本身繼承自「${upper}」,` +
+        `但繼承只解析一層:「${ctx.brand}」不會帶入「${upper}」的檔案。` +
+        `可用 vite-brand isolate ${brandConfig.extends} 把它實體化。`,
+    );
+  }
+};
+
 /**
  * 重建 shadow 目錄:
+ * 0. 確認品牌與 extends 目錄存在(見 checkBrandDirs)
  * 1. 清空 runtimeDir 後重建
  * 2. 連結當前品牌所有檔案
  * 3. 若 config.extends 存在,補連結「當前品牌沒有覆蓋」的繼承品牌檔案
@@ -96,11 +145,11 @@ export const createShadow = async (
   ctx: ResolvedBrandOptions,
   brandConfig: BrandConfig,
 ) => {
+  checkBrandDirs(ctx, brandConfig);
   await clearRuntimeDir(ctx.runtimeDir);
 
   const linkBrand = async (brand: string) => {
     const dir = path.join(ctx.brandsDir, brand);
-    if (!existsSync(dir)) return;
 
     const files = await fs.readdir(dir, {
       recursive: true,

@@ -14,6 +14,12 @@ export const DEFAULT_ENV_KEY = "VITE_BRAND";
  */
 const BRAND_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 
+/**
+ * 目錄名是否可能是品牌。品牌目錄若同時是一個 package(monorepo 共用品牌),
+ * 底下會有 node_modules 等目錄,名稱不合法的一律不視為品牌。
+ */
+export const isBrandName = (name: string) => BRAND_NAME_RE.test(name);
+
 export const assertBrandName = (name: string): string => {
   if (!BRAND_NAME_RE.test(name)) {
     throw new Error(`品牌名不合法:${name}(僅限小寫英數與 -,且需以英數開頭)`);
