@@ -308,6 +308,55 @@ export default {
 };
 ```
 
+### UnoCSS branding
+
+UnoCSS works without any plugin option. Add `UnoCSS()` next to `whiteLabel()`:
+
+```ts
+import UnoCSS from "unocss/vite";
+
+export default defineConfig({
+  plugins: [vue(), UnoCSS(), whiteLabel()],
+});
+```
+
+Keep the brand values in each brand's CSS as variables, and name them once in `uno.config.ts`:
+
+```ts
+// uno.config.ts: one config for every brand
+import { defineConfig, presetWind4 } from "unocss";
+
+export default defineConfig({
+  presets: [presetWind4()],
+  theme: {
+    colors: { brand: { DEFAULT: "var(--brand)", ink: "var(--brand-ink)" } },
+    font: { display: "var(--brand-font-display)" },
+    radius: { card: "var(--brand-radius-card)" },
+  },
+});
+```
+
+```css
+/* brands/base/theme.css */
+:root {
+  --brand: #2563eb;
+  --brand-ink: #ffffff;
+  --brand-font-display: ui-sans-serif, system-ui, sans-serif;
+  --brand-radius-card: 0.5rem;
+}
+```
+
+```ts
+// src/main.ts
+import "@brand/theme.css";
+import "virtual:uno.css";
+```
+
+- UnoCSS reads `uno.config.ts` once, outside Vite's aliases, so the config cannot import from `@brand`. Keeping it the same for every brand means a brand switch never needs a config reload.
+- No content globs are needed. UnoCSS takes class names from the modules Vite transforms, which are `src/` and the active brand's files in the runtime directory, so other brands' classes never reach the CSS.
+- A brand that wants other values ships its own `theme.css`; without one it gets the `extends` brand's file. The base brand must have it.
+- Start Vite from the project folder (or the folder holding `uno.config.ts`). UnoCSS looks for its config in the current directory and the Vite root.
+
 ### DEV constant
 
 The plugin injects a global constant `DEV` (`mode === "development"`) that can be used directly in business code; TypeScript projects can declare it in `env.d.ts`:
@@ -399,7 +448,7 @@ An agent adding this plugin to an existing project should follow [`docs/ai-integ
 
 ## Examples
 
-Working Vue and React demos live under [`examples/`](./examples). Both are the same small site with three brands that look nothing alike, and between them they use every feature above:
+Working Vue and React demos live under [`examples/`](./examples), plus [`examples/vue-unocss`](./examples/vue-unocss), the Vue demo styled with UnoCSS instead of Tailwind. All are the same small site with three brands that look nothing alike, and between them they use every feature above:
 
 | Brand      | How it is built                                                                                                                                                                           |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -411,7 +460,7 @@ Where each feature is used:
 
 - `@brand-components` for the page layout and footer: `App` only renders `<Layout>`, so each brand decides the whole frame; `@brand-assets` for the logo, `@brand-router` for brand-only pages
 - `@brand/brand.json` for each brand's name, support email and feature flags; a flag adds the `/pricing` page, another shows a debug panel
-- Tailwind v4 `@theme` tokens in each brand's `tailwind.css`: colour, heading font and card corners (`bg-brand`, `font-display`, `rounded-card`, ...), so the shared pages change with the brand too
+- Tailwind v4 `@theme` tokens in each brand's `tailwind.css`: colour, heading font and card corners (`bg-brand`, `font-display`, `rounded-card`, ...), so the shared pages change with the brand too. `vue-unocss` keeps the same tokens as CSS variables in each brand's `theme.css`, named once in `uno.config.ts`
 - The `aliases` option (`@shared`), used from brand files too
 - `DEV`: the debug panel is loaded only on the dev server and is left out of builds
 - `config.jsonc` `title` for the tab title, and a brand `public/` for `client-b`'s favicon
@@ -419,7 +468,7 @@ Where each feature is used:
 
 ```bash
 pnpm install && pnpm build                # the examples use the plugin built from this repo
-cd examples/vue                           # or examples/react
+cd examples/vue                           # or examples/react, examples/vue-unocss
 pnpm brand switch base && pnpm dev        # writes VITE_BRAND to .env.development
 pnpm brand switch client-a && pnpm dev    # see the brand change
 pnpm brand build base client-a client-b   # one site per brand in dist/<brand>/

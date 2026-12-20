@@ -1,0 +1,13 @@
+/*
+ * Brand design tokens as plain CSS variables. uno.config.ts maps them to
+ * bg-brand, text-brand, font-display, rounded-card, ... once for all brands,
+ * so the UnoCSS config never changes per brand. A brand that wants other
+ * colors ships its own theme.css; without one it gets the extends brand's.
+ */
+:root {
+  --brand: #2563eb;
+  --brand-soft: #dbeafe;
+  --brand-ink: #ffffff;
+  --brand-font-display: ui-sans-serif, system-ui, sans-serif;
+  --brand-radius-card: 0.5rem;
+}
