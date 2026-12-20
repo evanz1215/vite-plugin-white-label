@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
-import { realpathSync } from "fs";
+import { existsSync, realpathSync } from "fs";
 import os from "os";
 import path from "path";
 import { normalizePath, resolveConfig } from "vite";
@@ -273,6 +273,65 @@ describe("DEV 常數(經 Vite resolveConfig 實際解析)", () => {
     expect(
       (await resolveIn(root, { defineDev: false }, user)).define?.DEV,
     ).toBe('"mine"');
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("vite preview(整組 plugin 停用)", () => {
+  /** Vite 的 preview() 就是這樣呼叫 resolveConfig:serve + production + isPreview */
+  const resolvePreview = (root: string, options: BrandOptions) =>
+    resolveConfig(
+      {
+        plugins: [whiteLabel(options)],
+        root,
+        configFile: false,
+        logLevel: "silent",
+      },
+      "serve",
+      "production",
+      "production",
+      true,
+    );
+
+  it("品牌目錄不存在也能啟動,不建立 runtimeDir", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-preview-"));
+
+    // 對照組:同樣的專案在 dev / build 會因為找不到品牌而停下來
+    await expect(resolveIn(root, {})).rejects.toThrow("找不到品牌目錄");
+
+    const config = await resolvePreview(root, {});
+    expect(existsSync(path.join(root, ".runtime"))).toBe(false);
+    // alias 與 DEV 也不注入:preview 不編譯任何原始碼
+    expect(config.resolve.alias.some((a) => a.find === "@brand")).toBe(false);
+    expect(config.define?.DEV).toBeUndefined();
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("不動既有的 runtimeDir 與 Tailwind preset(dev server 可能正在用)", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-preview-"));
+    await fs.mkdir(path.join(root, "brands/base"), { recursive: true });
+    await fs.mkdir(path.join(root, "brands/other"), { recursive: true });
+    await fs.writeFile(path.join(root, "brands/base/only-base.txt"), "base");
+    await fs.writeFile(
+      path.join(root, "brands/base/tailwind.config.ts"),
+      "export default { base: true };\n",
+    );
+    await fs.writeFile(path.join(root, "brands/other/only-other.txt"), "o");
+    const runtime = path.join(root, ".runtime/brand");
+    const preset = path.join(root, ".brand-env/tailwind.preset.ts");
+
+    // dev server 以 base 品牌啟動
+    await resolveIn(root, { defaultBrand: "base", tailwind: true });
+    expect(existsSync(path.join(runtime, "only-base.txt"))).toBe(true);
+    expect(await fs.readFile(preset, "utf8")).toContain("base: true");
+
+    // 之後以另一個品牌啟動 preview:runtime 與 preset 都維持 base 的內容
+    await resolvePreview(root, { defaultBrand: "other", tailwind: true });
+    expect(existsSync(path.join(runtime, "only-base.txt"))).toBe(true);
+    expect(existsSync(path.join(runtime, "only-other.txt"))).toBe(false);
+    expect(await fs.readFile(preset, "utf8")).toContain("base: true");
 
     await fs.rm(root, { recursive: true, force: true });
   });

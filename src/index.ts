@@ -1,5 +1,5 @@
 import path from "path";
-import { loadEnv, type Plugin, type UserConfig } from "vite";
+import { loadEnv, type ConfigEnv, type Plugin, type UserConfig } from "vite";
 import { DEFAULT_ENV_KEY, resolveOptions } from "./options";
 import { aliasPlugin } from "./plugins/alias";
 import { shadowPlugin } from "./plugins/shadow";
@@ -37,6 +37,17 @@ const resolveContext = (
 };
 
 /**
+ * `vite preview` 時整組 plugin 停用。preview 只把已建置好的 outDir 當靜態網站提供,
+ * 用不到品牌;但 config / configResolved 在 preview 一樣會執行,不停用的話:
+ * - preview 讀的是 production 的 env,沒設品牌就落到 defaultBrand,品牌目錄不存在時
+ *   直接報錯,preview 起不來
+ * - 就算品牌存在,也會清空重建 runtimeDir(與 Tailwind preset),把同時在跑的
+ *   dev server 的檔案換掉
+ * 四個一起停用:alias / shadow / tailwind 都依賴 context 解析出的品牌設定。
+ */
+const notPreview = (_config: UserConfig, env: ConfigEnv) => !env.isPreview;
+
+/**
  * White-label plugin:解析當前品牌,建立 shadow 目錄並注入 @brand 系列 alias。
  *
  * ```ts
@@ -64,7 +75,7 @@ export const whiteLabel = (options: BrandOptions = {}): Plugin[] => {
     return ctx;
   };
 
-  return [
+  const plugins: Plugin[] = [
     {
       // 排在最前面:其餘 plugin 的 hook 都在它之後才執行
       name: "vite-plugin-white-label:context",
@@ -92,4 +103,6 @@ export const whiteLabel = (options: BrandOptions = {}): Plugin[] => {
     ),
     tailwindPlugin(getCtx, () => shadowReady),
   ];
+
+  return plugins.map((plugin) => ({ ...plugin, apply: notPreview }));
 };

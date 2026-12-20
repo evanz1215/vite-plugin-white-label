@@ -84,7 +84,7 @@ A `VITE_BRAND` set in the shell overrides every env file and makes `switch` look
 
 ## 8. Production builds and deployment
 
-`vite build` runs in production mode and does not read `.env.development*`, so a plain build uses `defaultBrand` unless `VITE_BRAND` is set in the environment. If that brand has no directory, the build stops with an error that lists the available brands. For several brands use `<pkg-manager> brand build <a> <b>`, which writes `dist/<brand>/` per brand.
+`vite build` runs in production mode and does not read `.env.development*`, so a plain build uses `defaultBrand` unless `VITE_BRAND` is set in the environment. If that brand has no directory, the build stops with an error that lists the available brands. For several brands use `<pkg-manager> brand build <a> <b>`, which writes `dist/<brand>/` per brand. To look at one of them locally, run `vite preview --outDir dist/<brand>`; preview serves the built files and ignores the brand setting.
 
 Report to the human every deployment file that assumes a single `dist/` (Dockerfile `COPY`, CI artifact paths, nginx roots); changing how sites are deployed is their call.
 

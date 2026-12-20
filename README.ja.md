@@ -1,6 +1,6 @@
 # vite-plugin-white-label
 
-[繁體中文](./README.zh-TW.md) | [English](./README.md) | 日本語
+[English](./README.md) | [繁體中文](./README.zh-TW.md) | 日本語
 
 Vite 向けのフレームワーク非依存(Vue / React どちらも可)なホワイトレーベル(マルチブランド)システムです。**ハードリンクで合成したシャドウディレクトリ** により実現しています。
 
@@ -176,6 +176,16 @@ $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 
 > 注意:production モードでは `.env.development` を読み込まないため、`vite build` を直接実行する場合はブランドを環境変数で指定する必要があります。指定しない場合は `defaultBrand`(未設定なら `default`)にフォールバックします。そのブランドのディレクトリが存在しない場合、ビルドは利用可能なブランドを一覧表示するエラーで停止します。また `vite build <name>` の位置引数は Vite の「プロジェクトルート」であり、ブランド名ではありません——ブランド名を渡せるのは `vite-brand build` のみです。
 
+ビルドしたブランドを確認するには、`vite preview` にその出力ディレクトリを指定します。
+
+```bash
+vite preview --outDir dist/client-a
+```
+
+`vite preview` はビルド済みの内容を配信するだけです。ブランド設定は読み込まず、`vite-brand switch` を実行しても表示は変わりません。preview 中、本プラグインは何もしないため、同時に動いている dev サーバーの runtime ディレクトリには影響しません。
+
+> `vite build` を直接実行すると、`dist/` を空にしてから出力するため、`vite-brand build` が生成した `dist/<brand>/` も削除されます。両方を使う場合は、どちらかに別の `--outDir` を指定してください。
+
 ### 共通オプション
 
 | オプション        | デフォルト         | 説明                                  |
@@ -203,6 +213,7 @@ export default defineConfig({
         // プロジェクト固有の alias(任意)
         "@stores": "./src/stores",
       },
+      defineDev: true, // グローバル定数 DEV を注入(下記「DEV 定数」参照)
     }),
   ],
 });
@@ -286,7 +297,7 @@ whiteLabel({ tailwind: true });
 // または出力先を変更:{ tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
-シャドウの構築後、プラグインが `<runtimeDir>/tailwind.config.ts` を `presetPath` にコピーします(ブランドに存在しない場合は空の preset を書き出します)。ルートの `tailwind.config.ts` からはそれを参照するだけです。
+シャドウの構築後、プラグインが現在のブランドの `tailwind.config.ts` を `presetPath` にコピーします。ブランドに存在しない場合は `extends` 先のブランドのものを使い、どちらにも無い場合は空の preset を書き出します。ルートの `tailwind.config.ts` からはそれを参照するだけです。
 
 ```ts
 import brandPreset from "./.brand-env/tailwind.preset";
@@ -304,6 +315,8 @@ export default {
 ```ts
 declare const DEV: boolean;
 ```
+
+`DEV` はよく使われる名前で、注入される値はプロジェクト自身の `define.DEV` を上書きします。プロジェクトがすでに `DEV` を定義している場合は、`whiteLabel({ defineDev: false })` で注入を無効にできます。
 
 ビルド時に `DEV` は `false` に置換され、その後ろのコードは minifier によって削除されます。ただしファイル先頭の静的 `import` は常に残ります。開発時専用のモジュールを本番バンドルから外すには、`DEV` の判定の後で動的 import してください:
 

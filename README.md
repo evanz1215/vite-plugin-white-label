@@ -1,6 +1,6 @@
 # vite-plugin-white-label
 
-[繁體中文](./README.zh-TW.md) | English | [日本語](./README.ja.md)
+English | [繁體中文](./README.zh-TW.md) | [日本語](./README.ja.md)
 
 A framework-agnostic (Vue / React) white-label / multi-brand system for Vite, built on a **shadow directory composed with hard links**:
 
@@ -176,6 +176,16 @@ $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 
 > Note: production mode does not read `.env.development`, so when running bare `vite build` the brand must be given via the environment variable — omitting it falls back to `defaultBrand` (`default` unless set). If that brand directory doesn't exist, the build stops with an error that lists the available brands. Also, the positional argument of `vite build <name>` is Vite's "project root", not the brand name — the brand name can only be passed to `vite-brand build`.
 
+To look at a built brand, point `vite preview` at its output directory:
+
+```bash
+vite preview --outDir dist/client-a
+```
+
+`vite preview` serves what was built and nothing else: it does not read the brand setting, and `vite-brand switch` does not change what it shows. The plugin does nothing during preview, so the runtime directory of a dev server running at the same time is left alone.
+
+> A bare `vite build` writes to `dist/` and empties it first, which also removes the `dist/<brand>/` directories written by `vite-brand build`. If you use both, give one of them another `--outDir`.
+
 ### Common options
 
 | Option            | Default            | Description                         |
@@ -203,6 +213,7 @@ export default defineConfig({
         // project-specific aliases (optional)
         "@stores": "./src/stores",
       },
+      defineDev: true, // inject the global DEV constant (see "DEV constant" below)
     }),
   ],
 });
@@ -286,7 +297,7 @@ whiteLabel({ tailwind: true });
 // or customize the output path: { tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
-Once the shadow is built, the plugin copies `<runtimeDir>/tailwind.config.ts` to `presetPath` (writing an empty preset if the brand doesn't have one). Reference it from the root `tailwind.config.ts`:
+Once the shadow is built, the plugin copies the active brand's `tailwind.config.ts` to `presetPath`. A brand without one gets its `extends` brand's file, and an empty preset is written when neither has one. Reference it from the root `tailwind.config.ts`:
 
 ```ts
 import brandPreset from "./.brand-env/tailwind.preset";
@@ -304,6 +315,8 @@ The plugin injects a global constant `DEV` (`mode === "development"`) that can b
 ```ts
 declare const DEV: boolean;
 ```
+
+`DEV` is a common name, and the injected value replaces a `define.DEV` of your own. If the project already defines `DEV`, turn the injection off with `whiteLabel({ defineDev: false })`.
 
 A build replaces `DEV` with `false`, so code behind it is removed by the minifier. A static `import` at the top of a file is kept regardless: to leave a dev-only module out of production bundles, import it dynamically behind `DEV`:
 
