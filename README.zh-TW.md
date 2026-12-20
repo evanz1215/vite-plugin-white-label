@@ -1,6 +1,6 @@
 # vite-plugin-white-label
 
-繁體中文 | [English](./README.md) | [日本語](./README.ja.md)
+[English](./README.md) | 繁體中文 | [日本語](./README.ja.md)
 
 Vite 白牌(white-label / multi-brand)系統,框架無關(Vue / React 皆可)。以 **hard link 合成的 shadow 目錄** 實現:
 
@@ -176,6 +176,16 @@ $env:VITE_BRAND = "client-a"; pnpm vite build  # Windows PowerShell
 
 > 注意:production 模式不會讀 `.env.development`,所以裸跑 `vite build` 時品牌必須由環境變數指定;沒指定會 fallback 到 `defaultBrand`(未設定時為 `default`)。該品牌目錄不存在時,建置會直接停止,並在錯誤中列出可用的品牌。另外 `vite build <name>` 的位置參數是 Vite 的「專案根目錄」而不是品牌名稱——品牌名稱只能給 `vite-brand build`。
 
+要查看某個品牌的建置結果,讓 `vite preview` 讀它的輸出目錄:
+
+```bash
+vite preview --outDir dist/client-a
+```
+
+`vite preview` 只提供已經建置好的內容:它不讀品牌設定,`vite-brand switch` 也不會改變它顯示的內容。preview 期間本套件不做任何事,所以同時在跑的 dev server 的 runtime 目錄不會被動到。
+
+> 裸跑 `vite build` 會輸出到 `dist/` 並先清空它,`vite-brand build` 產生的 `dist/<brand>/` 也會一併被刪除。兩者都要用時,請替其中一個指定別的 `--outDir`。
+
 ### 通用選項
 
 | 選項              | 預設               | 說明                          |
@@ -203,6 +213,7 @@ export default defineConfig({
         // 專案私有 alias(可選)
         "@stores": "./src/stores",
       },
+      defineDev: true, // 注入全域常數 DEV(見下方「DEV 常數」)
     }),
   ],
 });
@@ -286,7 +297,7 @@ whiteLabel({ tailwind: true });
 // 或自訂輸出位置:{ tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
-plugin 會在 shadow 建好後,把 `<runtimeDir>/tailwind.config.ts` 複製到 `presetPath`(品牌沒有時寫入空 preset),根目錄的 `tailwind.config.ts` 引用它即可:
+plugin 會在 shadow 建好後,把當前品牌的 `tailwind.config.ts` 複製到 `presetPath`;品牌沒有時改用 `extends` 品牌的,兩者都沒有則寫入空 preset。根目錄的 `tailwind.config.ts` 引用它即可:
 
 ```ts
 import brandPreset from "./.brand-env/tailwind.preset";
@@ -304,6 +315,8 @@ plugin 會注入全域常數 `DEV`(`mode === "development"`),可在業務程式�
 ```ts
 declare const DEV: boolean;
 ```
+
+`DEV` 是很常見的名稱,注入的值會蓋掉你自己的 `define.DEV`。專案已經定義 `DEV` 時,用 `whiteLabel({ defineDev: false })` 關閉注入。
 
 打包時 `DEV` 會被替換成 `false`,其後的程式碼會被 minifier 移除。但檔案開頭的靜態 `import` 無論如何都會保留:只在開發時使用的模組,要在 `DEV` 判斷之後以動態 import 載入,才不會進到正式版:
 

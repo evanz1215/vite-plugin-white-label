@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+**Fixed**
+
+- `vite preview` stopped at startup with the "brand not found" error unless the production env named an existing brand. The plugin also ran during preview, where the missing-brand check added in 0.2.0 stopped it. When the brand did exist, it cleared and rebuilt the runtime directory (and the Tailwind v3 preset), replacing the files of a dev server running at the same time. The plugin is now inactive during `vite preview`, which only serves the already-built output
+
 ## 0.2.0
 
 **Breaking**
