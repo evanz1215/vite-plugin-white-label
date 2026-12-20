@@ -1,0 +1,7 @@
+:root {
+  --brand: #059669;
+  --brand-soft: #d1fae5;
+  --brand-ink: #ffffff;
+  --brand-font-display: ui-monospace, "Cascadia Code", Menlo, monospace;
+  --brand-radius-card: 0;
+}

@@ -308,6 +308,55 @@ export default {
 };
 ```
 
+### UnoCSS によるブランディング
+
+UnoCSS はプラグインのオプションなしで使えます。`whiteLabel()` の隣に `UnoCSS()` を追加します。
+
+```ts
+import UnoCSS from "unocss/vite";
+
+export default defineConfig({
+  plugins: [vue(), UnoCSS(), whiteLabel()],
+});
+```
+
+ブランドごとの値は各ブランドの CSS に変数として置き、`uno.config.ts` ではその名前を一度だけ定義します。
+
+```ts
+// uno.config.ts:全ブランド共通の設定
+import { defineConfig, presetWind4 } from "unocss";
+
+export default defineConfig({
+  presets: [presetWind4()],
+  theme: {
+    colors: { brand: { DEFAULT: "var(--brand)", ink: "var(--brand-ink)" } },
+    font: { display: "var(--brand-font-display)" },
+    radius: { card: "var(--brand-radius-card)" },
+  },
+});
+```
+
+```css
+/* brands/base/theme.css */
+:root {
+  --brand: #2563eb;
+  --brand-ink: #ffffff;
+  --brand-font-display: ui-sans-serif, system-ui, sans-serif;
+  --brand-radius-card: 0.5rem;
+}
+```
+
+```ts
+// src/main.ts
+import "@brand/theme.css";
+import "virtual:uno.css";
+```
+
+- UnoCSS は `uno.config.ts` を Vite の alias を通さずに一度だけ読み込むため、設定ファイルから `@brand` を import することはできません。全ブランドで同じ設定にしておけば、ブランドを切り替えても設定の再読み込みは不要です。
+- content の glob 指定は不要です。UnoCSS は Vite が実際に変換したモジュール、つまり `src/` と runtime ディレクトリ内の現在のブランドのファイルからクラス名を抽出するため、他のブランドのクラスが CSS に混ざることはありません。
+- 別の値を使いたいブランドは独自の `theme.css` を持たせます。無い場合は `extends` 先のブランドのものが使われます。base ブランドには必ずこのファイルが必要です。
+- Vite はプロジェクトのディレクトリ(または `uno.config.ts` のあるディレクトリ)から起動してください。UnoCSS はカレントディレクトリと Vite の root で設定ファイルを探します。
+
 ### DEV 定数
 
 プラグインはグローバル定数 `DEV`(`mode === "development"`)を注入し、業務コードから直接利用できます。TypeScript プロジェクトでは `env.d.ts` に以下を追加してください。
@@ -399,7 +448,7 @@ AI エージェントにこのプラグインを既存プロジェクトへ導�
 
 ## Examples
 
-[`examples/`](./examples) に Vue と React の動作する demo があります。どちらも同じ小さなサイトで、見た目がまったく異なる3つのブランドを持ち、合わせて上記のすべての機能を使っています:
+[`examples/`](./examples) に Vue と React の動作する demo があります。さらに [`examples/vue-unocss`](./examples/vue-unocss) は Tailwind の代わりに UnoCSS を使った Vue の demo です。いずれも同じ小さなサイトで、見た目がまったく異なる3つのブランドを持ち、合わせて上記のすべての機能を使っています:
 
 | ブランド   | 作り方                                                                                                                                                                            |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -411,7 +460,7 @@ AI エージェントにこのプラグインを既存プロジェクトへ導�
 
 - `@brand-components` はレイアウトと footer。`App` は `<Layout>` を描画するだけなので、ページの枠全体を各ブランドが決める。`@brand-assets` は logo、`@brand-router` はブランド専用ページ
 - `@brand/brand.json` は各ブランドの名前、サポートメール、機能フラグ。フラグの1つで `/pricing` ページを追加し、もう1つで debug パネルを表示
-- 各ブランドの `tailwind.css` にある Tailwind v4 `@theme` トークン:ブランドカラー、見出しフォント、カードの角丸(`bg-brand`、`font-display`、`rounded-card` など)。共通ページもブランドに合わせて変わる
+- 各ブランドの `tailwind.css` にある Tailwind v4 `@theme` トークン:ブランドカラー、見出しフォント、カードの角丸(`bg-brand`、`font-display`、`rounded-card` など)。共通ページもブランドに合わせて変わる。`vue-unocss` では同じトークンを各ブランドの `theme.css` に CSS 変数として置き、`uno.config.ts` で一度だけ名前を付ける
 - `aliases` オプション(`@shared`)、ブランドファイルからも使用
 - `DEV`:debug パネルは dev server でのみ読み込まれ、ビルドには含まれない
 - タブのタイトルは `config.jsonc` の `title`、`client-b` の favicon はブランド独自の `public/`
@@ -419,7 +468,7 @@ AI エージェントにこのプラグインを既存プロジェクトへ導�
 
 ```bash
 pnpm install && pnpm build                # examples はこのリポジトリでビルドした plugin を使用
-cd examples/vue                           # または examples/react
+cd examples/vue                           # または examples/react、examples/vue-unocss
 pnpm brand switch base && pnpm dev        # VITE_BRAND を .env.development に書き込む
 pnpm brand switch client-a && pnpm dev    # ブランドの切り替えを確認
 pnpm brand build base client-a client-b   # ブランドごとに dist/<brand>/ へサイトを出力

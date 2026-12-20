@@ -308,6 +308,55 @@ export default {
 };
 ```
 
+### UnoCSS 品牌化
+
+UnoCSS 不需要任何套件選項。在 `whiteLabel()` 旁加上 `UnoCSS()`:
+
+```ts
+import UnoCSS from "unocss/vite";
+
+export default defineConfig({
+  plugins: [vue(), UnoCSS(), whiteLabel()],
+});
+```
+
+品牌的值以 CSS 變數放在各品牌的 CSS 裡,`uno.config.ts` 只命名一次:
+
+```ts
+// uno.config.ts:所有品牌共用一份
+import { defineConfig, presetWind4 } from "unocss";
+
+export default defineConfig({
+  presets: [presetWind4()],
+  theme: {
+    colors: { brand: { DEFAULT: "var(--brand)", ink: "var(--brand-ink)" } },
+    font: { display: "var(--brand-font-display)" },
+    radius: { card: "var(--brand-radius-card)" },
+  },
+});
+```
+
+```css
+/* brands/base/theme.css */
+:root {
+  --brand: #2563eb;
+  --brand-ink: #ffffff;
+  --brand-font-display: ui-sans-serif, system-ui, sans-serif;
+  --brand-radius-card: 0.5rem;
+}
+```
+
+```ts
+// src/main.ts
+import "@brand/theme.css";
+import "virtual:uno.css";
+```
+
+- UnoCSS 只讀一次 `uno.config.ts`,而且不經過 Vite 的 alias,所以設定檔不能從 `@brand` 匯入。所有品牌共用同一份設定,切換品牌就不需要重新載入設定。
+- 不需要設定掃描範圍。UnoCSS 從 Vite 實際轉換的模組抽取 class,也就是 `src/` 和 runtime 目錄裡當前品牌的檔案,其他品牌的 class 不會進到 CSS。
+- 品牌要用不同的值,就帶自己的 `theme.css`;沒有時沿用 `extends` 品牌的。base 品牌必須有這個檔案。
+- 請在專案目錄(或 `uno.config.ts` 所在的目錄)啟動 Vite。UnoCSS 會在目前目錄和 Vite root 尋找設定檔。
+
 ### DEV 常數
 
 plugin 會注入全域常數 `DEV`(`mode === "development"`),可在業務程式碼直接使用;TypeScript 專案可在 `env.d.ts` 補上:
@@ -399,7 +448,7 @@ export default defineConfig({
 
 ## 範例
 
-[`examples/`](./examples) 下有可直接執行的 Vue 與 React demo。兩者是同一個小網站、同樣三個外觀完全不同的品牌,合起來用到了上面所有功能:
+[`examples/`](./examples) 下有可直接執行的 Vue 與 React demo,另外 [`examples/vue-unocss`](./examples/vue-unocss) 是改用 UnoCSS 取代 Tailwind 的 Vue demo。它們是同一個小網站、同樣三個外觀完全不同的品牌,合起來用到了上面所有功能:
 
 | 品牌       | 做法                                                                                                                                                 |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -411,7 +460,7 @@ export default defineConfig({
 
 - `@brand-components` 放版面與 footer:`App` 只渲染 `<Layout>`,整個頁框由各品牌決定;`@brand-assets` 放 logo,`@brand-router` 放品牌專屬頁面
 - `@brand/brand.json` 放各品牌的名稱、客服信箱與功能開關;一個開關決定有沒有 `/pricing` 頁,另一個決定是否顯示 debug 面板
-- 各品牌 `tailwind.css` 中的 Tailwind v4 `@theme` tokens:品牌色、標題字體與卡片圓角(`bg-brand`、`font-display`、`rounded-card`…),共用頁面也會跟著品牌變化
+- 各品牌 `tailwind.css` 中的 Tailwind v4 `@theme` tokens:品牌色、標題字體與卡片圓角(`bg-brand`、`font-display`、`rounded-card`…),共用頁面也會跟著品牌變化。`vue-unocss` 改把同樣的 tokens 以 CSS 變數放在各品牌的 `theme.css`,在 `uno.config.ts` 命名一次
 - `aliases` 選項(`@shared`),品牌檔案裡也能用
 - `DEV`:debug 面板只在 dev server 載入,不會進到打包結果
 - `config.jsonc` 的 `title` 決定分頁標題;`client-b` 用品牌自己的 `public/` 提供 favicon
@@ -419,7 +468,7 @@ export default defineConfig({
 
 ```bash
 pnpm install && pnpm build                # 範例使用本 repo 建置出的 plugin
-cd examples/vue                           # 或 examples/react
+cd examples/vue                           # 或 examples/react、examples/vue-unocss
 pnpm brand switch base && pnpm dev        # 把 VITE_BRAND 寫進 .env.development
 pnpm brand switch client-a && pnpm dev    # 觀察品牌切換效果
 pnpm brand build base client-a client-b   # 每個品牌各產生一個網站到 dist/<brand>/

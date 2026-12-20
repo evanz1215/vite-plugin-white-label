@@ -91,3 +91,6 @@ jobs:
       - name: Build React example (base, client-a, client-b)
         working-directory: examples/react
         run: node ../../dist/cli.js build base client-a client-b
+      - name: Build Vue + UnoCSS example (base, client-a, client-b)
+        working-directory: examples/vue-unocss
+        run: node ../../dist/cli.js build base client-a client-b

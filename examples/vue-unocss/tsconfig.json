@@ -1,0 +1,17 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./tsconfig.app.json"
+    },
+    {
+      "path": "./tsconfig.node.json"
+    },
+    {
+      "path": "./tsconfig.brand-client-a.json"
+    },
+    {
+      "path": "./tsconfig.brand-client-b.json"
+    }
+  ]
+}
