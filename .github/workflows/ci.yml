@@ -31,6 +31,9 @@ jobs:
           # hard link、inode 比對與 EPERM/ENOTEMPTY 重試在 Windows(NTFS)上行為不同
           - os: windows-latest
             vite: "8"
+          # APFS 預設不分大小寫、tmpdir 經過 /var → /private/var 符號連結
+          - os: macos-latest
+            vite: "8"
     name: vite ${{ matrix.vite }} (${{ matrix.os }})
     steps:
       - uses: actions/checkout@v7
@@ -62,8 +65,14 @@ jobs:
 
   # 端對端冒煙測試:用真的 Vite 與 CLI 把範例的每個品牌各打包一次
   examples:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    # Ubuntu 保留原名 "examples":它是 main 的 ruleset 必要檢查,改名會讓 PR 卡住
+    name: ${{ matrix.os == 'ubuntu-latest' && 'examples' || format('examples ({0})', matrix.os) }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
