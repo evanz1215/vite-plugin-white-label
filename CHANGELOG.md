@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- CommonJS consumers got ESM type declarations: `exports` had one `types` entry for both conditions, so `require("vite-plugin-white-label")` resolved to `index.d.ts`, which TypeScript reads as ESM in a `"type": "module"` package (TypeScript's "masquerading as ESM" problem). `require` now resolves to `index.d.cts`. `./package.json` is also exported, and the package is marked `"sideEffects": false`
+
 ## 0.2.1
 
 **Fixed**
