@@ -107,6 +107,28 @@ pnpm dev                     # client-a ブランドで起動
 
 以下の例は `pnpm brand <コマンド>` を使用しています。npm を使う場合は `npm run brand -- <コマンド>` に置き換えてください。
 
+### `list` — ブランドの一覧
+
+```bash
+pnpm brand list          # ● が現在のブランド
+pnpm brand list --json   # [{ "name", "extends", "title", "active" }, ...]
+```
+
+`--json` はスクリプト向けです。たとえば CI でブランドごとに 1 ジョブのビルドマトリクスを作れます。
+
+### `check` — すべてのブランドを検査
+
+```bash
+pnpm brand check
+```
+
+各ブランドを読み込み、すべての問題をまとめて報告します。
+
+- **エラー**(exit code 1):`config.jsonc` が解析できない・オブジェクトでない、`title` / `extends` が文字列でない、`extends` が存在しないブランドや自分自身を指している、現在のブランド(env ファイルの `VITE_BRAND`)が存在しない。
+- **警告**(exit code 0):`extends` 先のブランド自体がさらに extends している(継承は 1 階層のみ)、`config.jsonc` と `config.json` の両方がある、ディレクトリ名がブランド名として不正なのでプラグインに無視される。
+
+CI では `build` の前に実行すると、ブランド設定の誤りでビルドが始まる前に止められます。
+
 ### `switch` — ブランドの切り替え
 
 ```bash
@@ -163,6 +185,8 @@ pnpm brand isolate client-a
 ```bash
 pnpm brand build base client-a     # スペース区切り
 pnpm brand build base,client-a     # カンマ区切りも可
+pnpm brand build --all             # すべてのブランド
+pnpm brand build --all --mode staging  # Vite の mode:.env.staging を読む
 ```
 
 各ブランドがそれぞれ完全なサイトとして `dist/<brand>/` に出力され、そのまま各クライアントのサイトルートとしてデプロイできます。ブランドは順番にビルドされます(シャドウディレクトリはグローバルなシングルトンのため)が、これは CLI が自動的に処理します。
@@ -195,6 +219,9 @@ vite preview --outDir dist/client-a
 | `--env-key`       | `VITE_BRAND`       | ブランド環境変数名                    |
 | `--out-dir`, `-o` | `dist`             | `build` の出力先ルート                |
 | `--config`, `-c`  | 自動検出           | `build` で使用する vite config のパス |
+| `--all`, `-a`     |                    | すべてのブランドを `build`            |
+| `--mode`, `-m`    | `production`       | `build` で使う Vite の mode           |
+| `--json`          |                    | `list` を JSON で出力                 |
 
 ## オプション(`whiteLabel()` の引数)
 

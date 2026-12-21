@@ -4,6 +4,10 @@
 
 **Added**
 
+- `vite-brand list`: lists the brands, what each extends and which one is active. `--json` prints them as JSON for scripts
+- `vite-brand check`: validates every brand and reports all problems at once. Errors (exit code 1): `config.jsonc` that does not parse, a non-string `title` or `extends`, `extends` pointing at a missing brand or at itself, an active brand that does not exist. Warnings: chained `extends`, both `config.jsonc` and `config.json`, directories whose names are not valid brand names
+- `vite-brand build --all` builds every brand; `--mode <mode>` passes Vite's mode to each build
+- A `config.jsonc` that does not parse now names its brand in the error (`Invalid config.jsonc in brand <name>: ...`), and a config that is not an object (an array, a number) is rejected
 - `virtual:white-label` module: `import brand from "virtual:white-label"` gives the brand the plugin is using (`name`, `extends`, `title`) and `config`, the brand's `config.jsonc` merged with the config of the brand it extends (shallow, the brand's own keys win). `name` is right even when the brand came from `defaultBrand` or a custom `envKey`, where `import.meta.env.VITE_BRAND` is `undefined`. Editing a `config.jsonc` on the dev server reloads the page with the new values
 - `vite-plugin-white-label/client` types: add it to `compilerOptions.types` to type `virtual:white-label` and the `DEV` constant. Remove your own `declare const DEV: boolean` when you add it. Augment `WhiteLabelBrandConfig` to type your own config keys
 

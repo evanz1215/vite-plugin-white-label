@@ -13,6 +13,8 @@ export const buildBrands = async (opts: {
   outDir: string;
   envKey: string;
   configFile?: string;
+  /** Vite 的 mode(--mode),決定讀哪組 .env 檔;預設由 Vite 決定(production) */
+  mode?: string;
 }) => {
   // 動態載入:switch/create/isolate 不需要 vite
   const { build } = await import("vite");
@@ -36,6 +38,7 @@ export const buildBrands = async (opts: {
     process.env[opts.envKey] = brand;
 
     await build({
+      mode: opts.mode,
       configFile: opts.configFile
         ? path.resolve(process.cwd(), opts.configFile)
         : undefined,
