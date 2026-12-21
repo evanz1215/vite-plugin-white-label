@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
+import { realpathSync } from "fs";
 import path from "path";
 import ts from "typescript";
 import { readTsconfigPaths, type TsconfigPaths } from "../src/cli/tsconfig";
@@ -15,7 +16,9 @@ import { tempDir } from "./helpers";
 type Files = Record<string, unknown>;
 
 const setup = async (files: Files) => {
-  const root = await tempDir("vpt-tsconfig-");
+  // 用真實路徑:macOS 的 /var 是 /private/var 的連結、Windows CI 的暫存目錄是短檔名,
+  // 套件設定經過 realpath 後才能和預期值比對
+  const root = realpathSync.native(await tempDir("vpt-tsconfig-"));
   for (const [rel, content] of Object.entries(files)) {
     const file = path.join(root, rel);
     await fs.mkdir(path.dirname(file), { recursive: true });

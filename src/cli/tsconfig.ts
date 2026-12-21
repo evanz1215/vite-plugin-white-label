@@ -93,7 +93,8 @@ const resolvePackageConfig = (spec: string, dir: string) => {
   const tryResolve = (request: string) => {
     try {
       const file = require.resolve(request);
-      return file.endsWith(".json") ? file : undefined;
+      // 與 TS 相同用 native realpath:Windows 的短檔名(RUNNER~1)也會展開
+      return file.endsWith(".json") ? realpathSync.native(file) : undefined;
     } catch {
       return undefined;
     }
@@ -111,7 +112,7 @@ const resolvePackageConfig = (spec: string, dir: string) => {
       : undefined;
     if (pkgDir && isRecord(pkg) && typeof pkg.tsconfig === "string") {
       const file = path.join(pkgDir, pkg.tsconfig);
-      if (isFile(file)) return realpathSync(file);
+      if (isFile(file)) return realpathSync.native(file);
     }
     return tryResolve(`${spec}/tsconfig.json`);
   }
