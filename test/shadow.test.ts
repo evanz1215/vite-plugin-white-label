@@ -274,12 +274,15 @@ describe("原子替換的失敗處理", () => {
     const { ctx } = await setup();
     await createShadow(ctx, {});
 
-    const spy = vi
-      .spyOn(fs, "rename")
-      .mockRejectedValue(Object.assign(new Error("EPERM"), { code: "EPERM" }));
+    // Home 立刻失敗(不重試的錯誤),Logo 一直被占用(重試到放棄)。
+    // createShadow 必須等 Logo 也收完暫存檔才回報,不能在 Home 失敗時就先返回
+    const spy = vi.spyOn(fs, "rename").mockImplementation(async (_from, to) => {
+      const code = String(to).endsWith("Home.vue") ? "EINVAL" : "EPERM";
+      throw Object.assign(new Error(code), { code });
+    });
     // base 的 Logo 被 client 覆蓋,換成「只有 base」時一定要替換它
     await expect(createShadow({ ...ctx, brand: "base" }, {})).rejects.toThrow(
-      "EPERM",
+      /EPERM|EINVAL/,
     );
     spy.mockRestore();
 

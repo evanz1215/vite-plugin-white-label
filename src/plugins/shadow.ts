@@ -243,12 +243,16 @@ export const createShadow = async (
   await collect(ctx.brand);
 
   await pruneRuntimeDir(ctx.runtimeDir, wanted);
-  // 每個目的路徑互不重疊,可平行處理
-  await Promise.all(
+  // 每個目的路徑互不重疊,可平行處理。用 allSettled 等全部結束才回報失敗:
+  // Promise.all 會在第一個失敗時就 reject,其他檔案還在重試 rename,
+  // 呼叫端(下一次重建、測試)會跟還沒收完的暫存檔與遲到的 rename 撞在一起
+  const results = await Promise.allSettled(
     [...wanted].map(([rel, src]) =>
       linkFile(src, path.join(ctx.runtimeDir, rel)),
     ),
   );
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 };
 
 /**
