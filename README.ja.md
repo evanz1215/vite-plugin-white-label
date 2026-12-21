@@ -467,6 +467,51 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 異なるアプリは並列にビルドできます。**同じ**アプリの複数ブランドは `runtimeDir` を共有するため並列にはできません。タスクランナー(Turborepo、Nx、`pnpm -r --parallel`)で並列タスクに分けず、`vite-brand build a b c`(順次)でビルドしてください。
 
+## Nuxt
+
+Nuxt 4.7.1(Vite 8)で検証済み:エイリアス、ブランドファイルと `extends` による補完、`virtual:white-label`、`DEV`、サーバーサイドレンダリング、ブラウザと SSR の両方でのホットアップデート、`nuxt build`。Nuxt 3 は未検証です。
+
+```ts
+// nuxt.config.ts
+import { fileURLToPath } from "node:url";
+import { whiteLabel } from "vite-plugin-white-label";
+
+const runtime = fileURLToPath(new URL("./app/.runtime/brand", import.meta.url));
+
+export default defineNuxtConfig({
+  vite: {
+    // Nuxt 4 の Vite root は app/ なので、brandsDir はプロジェクトルートを指す
+    plugins: [whiteLabel({ brandsDir: "../brands" })],
+  },
+  // 型チェック用:tsconfig は Nuxt が生成するため、エイリアスと型はここで宣言する
+  alias: {
+    "@brand": runtime,
+    "@brand-components": `${runtime}/components`,
+    "@brand-router": `${runtime}/extra-router`,
+    "@brand-assets": `${runtime}/assets`,
+  },
+  typescript: {
+    tsConfig: {
+      compilerOptions: { types: ["vite-plugin-white-label/client"] },
+    },
+  },
+});
+```
+
+```jsonc
+// package.json
+"scripts": { "brand": "vite-brand --env-file .env" }
+```
+
+通常の Vite アプリとの違い:
+
+- **ファイルの場所。** パスは Nuxt の Vite root(`app/`)基準で解決されるため、runtime ディレクトリは `app/.runtime/` になります。`.gitignore` に追加してください。
+- **ブランドの切り替え。** `VITE_BRAND` は `.env` に書きます。Nuxt は `.env` を `process.env` に読み込み、これは `.env.development` より優先されます。また Nuxt が再起動するのは `.env` が変わったときだけです。上の script の `--env-file .env` で `switch` が `.env` に書き込むため、Nuxt が再起動して新しいブランドに切り替わります。
+- **ビルド。** `vite-brand build` は通常の Vite ビルドを実行するため、Nuxt では使えません。ブランドごとに `VITE_BRAND=client-a nuxt build` でビルドします。
+- **ページタイトル。** Nuxt には `index.html` がないため `%VITE_TITLE%` は効きません。`virtual:white-label` と `useHead({ title: brand.title })` を使ってください。
+- **ブランドの `public/`。** 配信されません:`public/` は Nuxt 自身が配信します。ブランドの画像はブランドの `assets/` に置き、`@brand-assets` から import してください。
+- **型チェック。** 上のエイリアスは runtime ディレクトリを指すため、`nuxt typecheck` が検査するのは現在のブランドだけです。Nuxt プロジェクトでは `create` は `tsconfig.brand-<name>.json` を生成しません。
+
 ## 仕組み
 
 起動時に `brands/<brand>` 配下のファイルを **ハードリンク** で `<runtimeDir>` に接続します。ブランドが `extends` を設定している場合、継承先ブランドのファイルは「現在のブランドで上書きされていない」場合にのみリンクされます。`@brand` 系の alias はこの合成後のディレクトリを指すため、業務コードは「現在どのブランドか」を意識する必要がありません。
