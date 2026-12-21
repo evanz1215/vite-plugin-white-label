@@ -142,11 +142,15 @@ describe("resolveTitle", () => {
       `{ "title": "Base" }`,
     );
 
-    expect(resolveTitle(brandsDir, { title: "A", extends: "base" })).toBe("A");
-    expect(resolveTitle(brandsDir, { extends: "base" })).toBe("Base");
-    expect(resolveTitle(brandsDir, {})).toBeUndefined();
-    // extends 品牌沒有 config 也不丟錯
-    expect(resolveTitle(brandsDir, { extends: "missing" })).toBeUndefined();
+    expect(resolveTitle(brandsDir, "a", { title: "A", extends: "base" })).toBe(
+      "A",
+    );
+    expect(resolveTitle(brandsDir, "a", { extends: "base" })).toBe("Base");
+    expect(resolveTitle(brandsDir, "a", {})).toBeUndefined();
+    // extends 的品牌不存在也不丟錯
+    expect(
+      resolveTitle(brandsDir, "a", { extends: "missing" }),
+    ).toBeUndefined();
   });
 });
 

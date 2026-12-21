@@ -5,7 +5,7 @@
 Vite 向けのフレームワーク非依存(Vue / React どちらも可)なホワイトレーベル(マルチブランド)システムです。**ハードリンクで合成したシャドウディレクトリ** により実現しています。
 
 - 🏷️ **ブランド切り替え** — 環境変数ひとつで現在のブランドを決定、業務コードの変更は不要
-- 🧬 **ブランド継承(`extends`)** — クライアントブランドは差分ファイルだけを置けば、それ以外は自動的にベースブランドを引き継ぐ
+- 🧬 **ブランド継承(`extends`)** — クライアントブランドは差分ファイルだけを置けば、それ以外は自動的にベースブランドを引き継ぐ。継承は複数階層にできる(`premium` → `client-a` → `base`)
 - ⚡ **即時 HMR** — `brands/` 配下のファイルを編集すると即座にホットリロード、エディタのアトミック書き込みによるリンク切れも自動で修復
 - 📦 **マルチブランド一括ビルド** — 1コマンドで各ブランドをそれぞれ独立デプロイ可能なサイトとして出力
 - 🔧 **CLI 管理ツール** — 対話形式でブランドの切り替え・作成・独立化が可能
@@ -111,7 +111,7 @@ pnpm dev                     # client-a ブランドで起動
 
 ```bash
 pnpm brand list          # ● が現在のブランド
-pnpm brand list --json   # [{ "name", "extends", "title", "active" }, ...]
+pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active" }, ...]
 ```
 
 `--json` はスクリプト向けです。たとえば CI でブランドごとに 1 ジョブのビルドマトリクスを作れます。
@@ -124,8 +124,8 @@ pnpm brand check
 
 各ブランドを読み込み、すべての問題をまとめて報告します。
 
-- **エラー**(exit code 1):`config.jsonc` が解析できない・オブジェクトでない、`title` / `extends` が文字列でない、`extends` が存在しないブランドや自分自身を指している、現在のブランド(env ファイルの `VITE_BRAND`)が存在しない。
-- **警告**(exit code 0):`extends` 先のブランド自体がさらに extends している(継承は 1 階層のみ)、`config.jsonc` と `config.json` の両方がある、ディレクトリ名がブランド名として不正なのでプラグインに無視される。
+- **エラー**(exit code 1):`config.jsonc` が解析できない・オブジェクトでない、`title` / `extends` が文字列でない、`extends` が存在しないブランドや自分自身を指している、`extends` が循環している(`a` → `b` → `a`)または 10 階層を超えている、現在のブランド(env ファイルの `VITE_BRAND`)が存在しない。
+- **警告**(exit code 0):`config.jsonc` と `config.json` の両方がある、ディレクトリ名がブランド名として不正なのでプラグインに無視される。
 
 CI では `build` の前に実行すると、ブランド設定の誤りでビルドが始まる前に止められます。
 
@@ -169,7 +169,7 @@ pnpm brand create client-b -f base -t "Client B"  # config.jsonc のページタ
 
 継承モード(デフォルト)で作成されるのは「薄いブランド」——`extends` を指定した `config.jsonc` のみが作られ、上書きしたいファイルを後から追加していく形です。
 
-継承は1階層のみのため、コピー元のブランド自身が `extends` を持つ場合(`client-a` が `base` を継承しているときの `-f client-a` など)、`create` はコピー元ブランド自身のファイルをコピーし、`extends` をコピー元の親(`base`)に設定します。新しいブランドは作成時点ではコピー元と同じ内容ですが、以降のコピー元の変更は反映されません。この場合は CLI がその旨を表示します。
+コピー元のブランド自身が `extends` を持っていてもかまいません(`client-a` が `base` を継承しているときの `-f client-a` など)。新しいブランドは `client-a` を継承し、`client-a` は `base` を継承するので、両方のファイルを受け取ります。
 
 **ブランドごとの型チェック**:`tsc` / `vue-tsc` は Vite を経由しないため、shadow ディレクトリの合成結果が見えません。プロジェクトの tsconfig の `paths` が `@brand` 系の alias を特定のブランドディレクトリに直接向けている場合(例:`"@brand-components/*": ["./brands/base/components/*"]`)、型チェックは常にそのブランドだけを対象にします。この場合 `create` は `tsconfig.brand-<name>.json` も生成し、`paths` の複数 fallback で `extends` を再現します:
 
@@ -180,7 +180,8 @@ pnpm brand create client-b -f base -t "Client B"  # config.jsonc のページタ
     "paths": {
       "@brand-components/*": [
         "./brands/client-b/components/*", // ブランド自身の上書きファイルを優先
-        "./brands/base/components/*", // なければ継承元にフォールバック
+        "./brands/base/components/*", // なければ継承元にフォールバックし、
+        // その次に継承元が継承している各ブランドへ
       ],
     },
   },
@@ -198,7 +199,7 @@ pnpm brand isolate           # 対話メニュー(extends を持つブランド�
 pnpm brand isolate client-a
 ```
 
-`extends` 先のブランドの中で、まだ上書きされていないファイル(`public/` を含む)を実体としてコピーし、`extends` 設定を削除して、ブランドを完全に自己完結させます。ブランドの `config.jsonc` に `"public": "replace"` がある場合、`extends` 先の `public/` はもともと使われないためコピーしません。CLI は vite config を読めないため、そこでプロジェクト全体に設定した `public: "replace"` は考慮されません。
+継承しているすべてのブランドから、まだ上書きされていないファイル(`public/` を含む)を実体としてコピーします。近いブランドが優先です。継承していた `config.jsonc` の値(タイトル、独自のキー)は自身の `config.jsonc` に書き込まれ、`extends` 設定が削除されて、ブランドは完全に自己完結します。ブランドの `config.jsonc` に `"public": "replace"` がある場合、継承元の `public/` はもともと使われないためコピーしません。CLI は vite config を読めないため、そこでプロジェクト全体に設定した `public: "replace"` は考慮されません。
 
 ### `build` — マルチブランド一括ビルド
 
@@ -329,6 +330,20 @@ index.html での使用例:
 
 Vite 標準のプレースホルダー構文 `%VITE_TITLE%` も同様に置換されます。`title` を持たないブランドは、`extends` 先ブランドのタイトルを引き継ぎます。
 
+#### 複数階層の `extends`
+
+`extends` 先のブランドが、さらに別のブランドを継承できます。
+
+```
+brands/base/      config.jsonc  { "title": "Shop" }
+brands/client-a/  config.jsonc  { "extends": "base" }
+brands/premium/   config.jsonc  { "extends": "client-a" }
+```
+
+この場合 `premium` は `premium`、`client-a`、`base` の順に組み立てられ、各ファイルはそれを持つ最も近いブランドのものが使われます。継承されるほかのもの(`public/` のファイル、`title`、`virtual:white-label` の値、Tailwind v3 の preset)も同じ順序です。ホットアップデートもチェーン全体に従うので、`base` のファイルを編集すると、より近いブランドがそのファイルを上書きしていない限り `premium` が更新されます。
+
+チェーンは最大 10 階層で、すでにチェーン上にあるブランドへ戻ってはいけません。その場合プラグインはチェーンを示すエラーで停止し、`vite-brand check` も同じ内容を報告します。
+
 ### コードからブランドを読む(`virtual:white-label`)
 
 `virtual:white-label` を import すると、プラグインが使用中のブランドと、マージ済みの `config.jsonc` を読めます。
@@ -338,12 +353,13 @@ import brand from "virtual:white-label";
 
 brand.name; // "client-a"
 brand.extends; // "base"、継承がなければ null
-brand.title; // タイトル。未設定なら extends 先から継承し、どちらにもなければ null
+brand.chain; // ["client-a", "base"]:自身と、継承しているすべてのブランド(近い順)
+brand.title; // タイトル。未設定なら設定している最も近いブランドから継承し、どこにもなければ null
 brand.config; // config.jsonc と extends 先の config.jsonc をマージしたもの
 ```
 
 - `brand.name` は常にプラグインが解決したブランドです。`defaultBrand` やカスタムの `envKey` から決まった場合も同じです。これらの場合 `import.meta.env.VITE_BRAND` は `undefined` になります。
-- `brand.config` には `config.jsonc` のすべてのキーが入るため、ブランド固有の値(サポート電話番号、機能フラグなど)をここに置けます。extends 先のキーが下に、ブランド自身のキーが上書きします。マージは浅く、ネストしたオブジェクトは丸ごと置き換わります。ブランドのファイルが継承元のファイルを置き換えるのと同じです。`extends` 自体は `config` に含まれません。
+- `brand.config` には `config.jsonc` のすべてのキーが入るため、ブランド固有の値(サポート電話番号、機能フラグなど)をここに置けます。継承しているブランドのキーが下に(遠いブランドほど下)、ブランド自身のキーが上書きします。マージは浅く、ネストしたオブジェクトは丸ごと置き換わります。ブランドのファイルが継承元のファイルを置き換えるのと同じです。`extends` 自体は `config` に含まれません。
 - 値はクライアントのバンドルに含まれ、誰でも読めます。`config.jsonc` に秘密情報を入れないでください。
 - dev サーバーで `config.jsonc` を編集すると、新しい値でページが再読み込みされます。ビルド後のモジュールはいくつかの定数になります。
 
@@ -370,10 +386,10 @@ declare module "virtual:white-label" {
 
 ### public ディレクトリ
 
-`public/` も他のブランドファイルと同じくファイル単位でマージされます。Vite の `publicDir` は合成ディレクトリ `.runtime/<brand>/public` を指し、次の 3 層から作られます(優先度の高い順):
+`public/` も他のブランドファイルと同じくファイル単位でマージされます。Vite の `publicDir` は合成ディレクトリ `.runtime/<brand>/public` を指し、次の層から作られます(優先度の高い順):
 
 1. ブランド自身の `brands/<brand>/public`
-2. `extends` 先ブランドの `public`
+2. 継承している各ブランドの `public`(近い順)
 3. プロジェクト自身の public ディレクトリ(vite config の `publicDir`、未設定なら Vite のデフォルト `<root>/public`)
 
 ブランドにあるファイルが優先され、ないファイルは下の層から使われます。たとえばプロジェクトに `public/a.png` と `public/b.png`、ブランド `client-a` に `public/b.png` と `c.png` がある場合、`client-a` の `a.png` はプロジェクトから、`b.png` と `c.png` はブランドから提供されます。共通ファイル(robots.txt、デフォルトの favicon)はプロジェクトの `public/` に置いたままにでき、ブランドは差し替えるファイルだけを置けば済みます。dev 中にどの層でファイルを追加・変更・削除しても再起動なしで反映され、ビルド時はマージ結果が `dist/` にコピーされます。
@@ -396,11 +412,11 @@ whiteLabel({
 }
 ```
 
-| `public`  | 使う層                                 |
-| --------- | -------------------------------------- |
-| `merge`   | ブランド → `extends` 先 → プロジェクト |
-| `brand`   | ブランド → `extends` 先                |
-| `replace` | ブランド自身の `public` のみ           |
+| `public`  | 使う層                           |
+| --------- | -------------------------------- |
+| `merge`   | ブランド → 継承元 → プロジェクト |
+| `brand`   | ブランド → 継承元                |
+| `replace` | ブランド自身の `public` のみ     |
 
 マージで入ってくるがブランドでは提供したくないファイルは、ブランド側で削除できないため `publicExclude` に指定します。ブランドの `public` と `publicExclude` は、そのブランドを継承するブランドには引き継がれず、`virtual:white-label` の `config` にも含まれません。vite config で `publicDir: false` にすると、プロジェクトの層だけがなくなります。合成ディレクトリはブランドファイルの隣、`<runtimeDir>/<brand>/public` にあります。所有権マーカーはその 1 つ上の階層にあるため、`dist/` にコピーされることはありません。
 
@@ -446,7 +462,7 @@ whiteLabel({ tailwind: true });
 // または出力先を変更:{ tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
-シャドウの構築後、プラグインが現在のブランドの `tailwind.config.ts` を `presetPath` にコピーします。ブランドに存在しない場合は `extends` 先のブランドのものを使い、どちらにも無い場合は空の preset を書き出します。ルートの `tailwind.config.ts` からはそれを参照するだけです。
+シャドウの構築後、プラグインが現在のブランドの `tailwind.config.ts` を `presetPath` にコピーします。ブランドに存在しない場合は、継承しているブランドのうちそれを持つ最も近いものを使い、どこにも無い場合は空の preset を書き出します。ルートの `tailwind.config.ts` からはそれを参照するだけです。
 
 ```ts
 import brandPreset from "./.brand-env/tailwind.preset";
@@ -603,7 +619,8 @@ dev モードでは Vite の `server.watcher` がリンクを維持し、HMR を
 ## 制限事項
 
 - `brands/` と `runtimeDir` は **同一のファイルシステムパーティション** 上に存在する必要があります(ハードリンクの制約)。パーティションをまたぐ場合は自動的にコピーへフォールバックしますが、そのモードではファイル内容の変更が自動的に同期されません。
-- ブランド継承は1階層のみです。`extends` 先のブランドがさらに `extends` を持っていても再帰的には解決されません。その場合プラグインは警告を出します。`vite-brand isolate <ブランド>` で中間のブランドを独立したブランドにできます。
+- `extends` は最大 10 階層です。
+- 生成される `tsconfig.brand-<名前>.json` には、新しいブランドが作成時点で継承していたブランドが並びます。あとでチェーンの上位のブランドが `extends` を変更した場合は、そのファイルの `paths` を手動で更新してください。
 - 継承はファイル単位です:ブランドのファイルは `extends` 先ブランドの同じパスのファイルを丸ごと置き換え、内容はマージされません。JSON や CSS を上書きする場合は、必要な内容をすべて含めてください。
 - `runtimeDir`(デフォルト `.runtime`)は生成物用のディレクトリで、ブランドごとにサブディレクトリが作られます。`.runtime/` を `.gitignore` に追加してください。削除されたブランドのディレクトリは、プラグインの次回起動時に削除されます。
 

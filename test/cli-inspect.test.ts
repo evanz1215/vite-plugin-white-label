@@ -59,8 +59,20 @@ describe("vite-brand list", () => {
     const { printed } = await cli("list", "--json");
 
     expect(JSON.parse(printed)).toEqual([
-      { name: "base", extends: null, title: "Base", active: false },
-      { name: "client", extends: "base", title: "Client", active: true },
+      {
+        name: "base",
+        extends: null,
+        chain: ["base"],
+        title: "Base",
+        active: false,
+      },
+      {
+        name: "client",
+        extends: "base",
+        chain: ["client", "base"],
+        title: "Client",
+        active: true,
+      },
     ]);
   });
 
@@ -94,8 +106,11 @@ describe("vite-brand check", () => {
     await write("brands/selfish/config.jsonc", `{ "extends": "selfish" }`);
     await write("brands/numbered/config.jsonc", `{ "title": 1 }`);
     await write("brands/listy/config.jsonc", `["base"]`);
-    // 警告
+    await write("brands/loop-a/config.jsonc", `{ "extends": "loop-b" }`);
+    await write("brands/loop-b/config.jsonc", `{ "extends": "loop-a" }`);
+    // 沒問題:繼承可以有好幾層
     await write("brands/chained/config.jsonc", `{ "extends": "client" }`);
+    // 警告
     await write("brands/both/config.jsonc", `{}`);
     await write("brands/both/config.json", `{}`);
     await fs.mkdir(path.join(root, "brands/Client_A"));
@@ -107,7 +122,7 @@ describe("vite-brand check", () => {
 
     const { printed, error } = await cli("check");
 
-    expect(error).toBe("Found 5 error(s) and 3 warning(s)");
+    expect(error).toBe("Found 7 error(s) and 2 warning(s)");
     const line = (brand: string) =>
       printed.split("\n").find((l) => l.includes(` ${brand}: `)) ?? "";
     expect(line("broken")).toMatch(/✖.*Invalid config\.jsonc in brand broken/);
@@ -115,7 +130,13 @@ describe("vite-brand check", () => {
     expect(line("selfish")).toMatch(/✖.*extends itself/);
     expect(line("numbered")).toMatch(/✖.*title in brand numbered/);
     expect(line("listy")).toMatch(/✖.*must hold an object/);
-    expect(line("chained")).toMatch(/!.*inheritance is one level deep/);
+    expect(line("loop-a")).toMatch(
+      /✖.*has a circular extends: loop-a → loop-b → loop-a/,
+    );
+    expect(line("loop-b")).toMatch(
+      /✖.*has a circular extends: loop-b → loop-a → loop-b/,
+    );
+    expect(line("chained")).toBe("");
     expect(line("both")).toMatch(/!.*config\.json is ignored/);
     expect(line("Client_A")).toMatch(/!.*Not a valid brand name/);
     expect(printed).not.toContain("node_modules");
@@ -124,7 +145,8 @@ describe("vite-brand check", () => {
 
   it("只有警告時通過,並報出警告數", async () => {
     const { write, cli } = await setup();
-    await write("brands/chained/config.jsonc", `{ "extends": "client" }`);
+    await write("brands/both/config.jsonc", `{}`);
+    await write("brands/both/config.json", `{}`);
 
     const { printed, error } = await cli("check");
     expect(error).toBeUndefined();

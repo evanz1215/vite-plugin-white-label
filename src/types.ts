@@ -1,7 +1,7 @@
 /**
  * public 目錄的來源(優先順序由左至右):
- * - "merge":品牌 → extends 品牌 → 專案的 public,逐檔合併
- * - "brand":品牌 → extends 品牌,略過專案的 public
+ * - "merge":品牌 → 繼承鏈上的品牌(由近到遠) → 專案的 public,逐檔合併
+ * - "brand":品牌 → 繼承鏈上的品牌,略過專案的 public
  * - "replace":只用品牌自己的 public
  */
 export type PublicMode = "merge" | "brand" | "replace";
@@ -64,9 +64,9 @@ export interface ResolvedBrandOptions {
 
 /** brands/<name>/config.jsonc */
 export interface BrandConfig {
-  /** 頁面標題,取代 index.html 中的 =VITE_TITLE=;沒有時沿用 extends 品牌的 title */
+  /** 頁面標題,取代 index.html 中的 =VITE_TITLE=;沒有時沿用繼承鏈上最近一個有 title 的 */
   title?: string;
-  /** 繼承的品牌名稱 */
+  /** 繼承的品牌名稱。那個品牌可以再繼承別的品牌,最多 MAX_EXTENDS_DEPTH 層 */
   extends?: string;
   /** 這個品牌 public 目錄的來源,覆蓋 plugin 的 public 選項。不繼承自 extends 品牌 */
   public?: PublicMode;

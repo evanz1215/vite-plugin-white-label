@@ -214,6 +214,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         const rows = brands.map((t) => ({
           name: t.name,
           extends: t.config.extends ?? null,
+          chain: [t.name, ...t.inherits],
           title: t.config.title ?? null,
           active: t.name === active,
         }));
@@ -228,7 +229,9 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         const width = Math.max(...rows.map((r) => r.name.length));
         for (const r of rows) {
           const mark = r.active ? green("●") : " ";
-          const parent = r.extends ? `extends ${r.extends}` : "";
+          const parent = r.extends
+            ? `extends ${[r.extends, ...r.chain.slice(2)].join(" → ")}`
+            : "";
           output.write(
             `${mark} ${r.name.padEnd(width)}  ${parent}`.trimEnd() + "\n",
           );
@@ -333,13 +336,6 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         output.write(
           `\n${green("✔")} Created brand ${name} (source: ${from})\n`,
         );
-        if (!values.isolate && created.extends !== from) {
-          output.write(
-            `${yellow("!")} ${from} itself extends ${created.extends}, and inheritance is one level deep: ` +
-              `copied ${from}'s files and made ${name} extend ${created.extends} ` +
-              `(later changes to ${from} will not reach ${name})\n`,
-          );
-        }
         if (created.commentsLost) {
           output.write(
             `${yellow("!")} The comments in the source config.jsonc were not kept\n`,

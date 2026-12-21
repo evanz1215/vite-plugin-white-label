@@ -1,5 +1,5 @@
 import path from "path";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import json5 from "json5";
 import type {
   ResolvedBrandOptions,
@@ -209,32 +209,97 @@ export const readBrandConfig = (
   return {};
 };
 
+/** extends 最多幾層。設定寫壞(例如每個品牌都指向下一個)時給出明確的錯誤,而不是一路讀下去 */
+export const MAX_EXTENDS_DEPTH = 10;
+
+export interface BrandLink {
+  name: string;
+  config: BrandConfig;
+}
+
 /**
- * 品牌的頁面標題:自己沒有 title 時沿用 extends 品牌的 title,與檔案的繼承規則一致。
- * 只往上一層(extends 本身不遞迴解析)。
+ * 品牌的繼承鏈,由近到遠:[品牌自己, extends, extends 的 extends, ...]。
+ * 檔案、public、title、config 的繼承都照這個順序,越前面的優先。
+ *
+ * 鏈有問題時(循環、指向不存在的品牌、超過 MAX_EXTENDS_DEPTH):
+ * - strict(預設)丟錯,用在啟動與 CLI,要使用者修好設定
+ * - 非 strict 回傳到出問題之前為止的鏈,用在 dev 期間:config.jsonc 改到一半是壞的,
+ *   每個檔案事件都丟錯沒有幫助
+ *
+ * @param own 已經讀好的品牌 config,省一次讀檔
+ */
+export const readBrandChain = (
+  brandsDir: string,
+  brand: string,
+  own: BrandConfig = readBrandConfig(brandsDir, brand),
+  strict = true,
+): BrandLink[] => {
+  const chain: BrandLink[] = [{ name: brand, config: own }];
+  for (;;) {
+    const last = chain[chain.length - 1];
+    const parent = last.config.extends;
+    if (!parent) return chain;
+
+    const names = chain.map((link) => link.name);
+    let problem: string | undefined;
+    if (names.includes(parent)) {
+      problem = `Brand "${brand}" has a circular extends: ${[...names, parent].join(" → ")}`;
+    } else if (
+      !statSync(path.join(brandsDir, parent), {
+        throwIfNoEntry: false,
+      })?.isDirectory()
+    ) {
+      problem = `Brand "${last.name}" extends "${parent}", which does not exist`;
+    } else if (chain.length > MAX_EXTENDS_DEPTH) {
+      problem = `Brand "${brand}" extends more than ${MAX_EXTENDS_DEPTH} levels deep: ${[...names, parent].join(" → ")}`;
+    }
+    if (problem) {
+      if (strict) throw new Error(`[vite-plugin-white-label] ${problem}`);
+      return chain;
+    }
+    chain.push({ name: parent, config: readBrandConfig(brandsDir, parent) });
+  }
+};
+
+/**
+ * 品牌的頁面標題:自己沒有 title 時沿用繼承鏈上最近一個有 title 的品牌,
+ * 與檔案的繼承規則一致。
  */
 export const resolveTitle = (
   brandsDir: string,
+  brand: string,
   config: BrandConfig,
 ): string | undefined =>
-  config.title ??
-  (config.extends
-    ? readBrandConfig(brandsDir, config.extends).title
-    : undefined);
+  readBrandChain(brandsDir, brand, config, false).find(
+    (link) => link.config.title !== undefined,
+  )?.config.title;
 
 /**
- * 品牌合併後的設定:extends 品牌的欄位在下、自己的欄位在上,淺合併(巢狀物件整個取代,
- * 與檔案「整個覆蓋」的繼承方式一致)。extends 只屬於各自的 config,不進合併結果。
- * 只往上一層,和 resolveTitle 相同 —— 合併結果的 title 與 resolveTitle 一致。
+ * 品牌合併後的設定:繼承鏈上越遠的品牌欄位在越下面、自己的欄位在最上面,淺合併
+ * (巢狀物件整個取代,與檔案「整個覆蓋」的繼承方式一致)。extends 只屬於各自的
+ * config,不進合併結果。合併結果的 title 與 resolveTitle 一致。
+ *
+ * @returns extends 是直接繼承的品牌;chain 是整條鏈的品牌名(含自己,由近到遠)
  */
 export const resolveBrandConfig = (
   brandsDir: string,
   brand: string,
-): { extends: string | undefined; config: Omit<BrandConfig, "extends"> } => {
-  const { extends: parent, ...own } = readBrandConfig(brandsDir, brand);
-  if (!parent) return { extends: undefined, config: own };
-  const { extends: _upper, ...inherited } = readBrandConfig(brandsDir, parent);
-  return { extends: parent, config: { ...inherited, ...own } };
+): {
+  extends: string | undefined;
+  chain: string[];
+  config: Omit<BrandConfig, "extends">;
+} => {
+  const chain = readBrandChain(brandsDir, brand, undefined, false);
+  const merged: BrandConfig = Object.assign(
+    {},
+    ...[...chain].reverse().map((link) => link.config),
+  );
+  delete merged.extends;
+  return {
+    extends: chain[0].config.extends,
+    chain: chain.map((link) => link.name),
+    config: merged,
+  };
 };
 
 /** 統一使用 posix 分隔符,修掉 Windows 上 watcher 回傳 `\` 造成 replace 失效的問題 */

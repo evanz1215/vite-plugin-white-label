@@ -13,6 +13,7 @@ import {
   isBrandName,
   isIgnored,
   normalizePath,
+  readBrandChain,
   readBrandConfig,
   resolveTitle,
 } from "../options";
@@ -238,8 +239,7 @@ const isDir = (p: string) =>
  * 「找不到 .runtime/brand/...」出現,看不出原因是品牌沒設好(常見於 build 讀的是
  * .env.production,而品牌只寫在 .env.development)。
  *
- * extends 品牌本身的 extends 不會被解析(只繼承一層),發警告而非丟錯:
- * 鏈上更上層的檔案若沒被用到,建置仍然正常。
+ * 繼承鏈在這裡一併檢查(循環、指向不存在的品牌、層數過多),回傳由近到遠的鏈。
  */
 const checkBrandDirs = (
   ctx: ResolvedBrandOptions,
@@ -261,26 +261,25 @@ const checkBrandDirs = (
         `when none sets it, defaultBrand is used. You can also build with vite-brand build <brand>.`,
     );
   }
-  if (!brandConfig.extends) return;
-  if (!isDir(path.join(ctx.brandsDir, brandConfig.extends))) {
-    throw new Error(
-      `[vite-plugin-white-label] Brand "${ctx.brand}" extends "${brandConfig.extends}", which does not exist`,
-    );
-  }
-  const upper = readBrandConfig(ctx.brandsDir, brandConfig.extends).extends;
-  if (upper) {
-    console.warn(
-      `[vite-plugin-white-label] "${brandConfig.extends}" itself extends "${upper}", ` +
-        `but inheritance is one level deep: "${ctx.brand}" does not get the files of "${upper}". ` +
-        `Run vite-brand isolate ${brandConfig.extends} to make it standalone.`,
-    );
-  }
+  return readBrandChain(ctx.brandsDir, ctx.brand, brandConfig);
 };
 
 /**
+ * 繼承鏈上每個品牌的目錄,由近到遠(第一個是當前品牌自己)。
+ * 不丟錯:啟動時 createShadow 已經檢查過,這裡是給 dev 期間的事件用的。
+ */
+export const chainDirs = (
+  ctx: ResolvedBrandOptions,
+  brandConfig: BrandConfig,
+) =>
+  readBrandChain(ctx.brandsDir, ctx.brand, brandConfig, false).map((link) =>
+    path.join(ctx.brandsDir, link.name),
+  );
+
+/**
  * 把 shadow 目錄同步成當前品牌(+ extends)的內容:
- * 0. 確認品牌與 extends 目錄存在(見 checkBrandDirs)
- * 1. 算出每個相對路徑該連到哪個來源:先放繼承品牌,再讓當前品牌覆蓋 —— 順序即優先級
+ * 0. 確認品牌與繼承鏈上的目錄存在(見 checkBrandDirs)
+ * 1. 算出每個相對路徑該連到哪個來源:從鏈上最遠的品牌放起,越近的越後放、蓋掉前面的 —— 順序即優先級
  * 2. 刪掉多餘的檔案,其餘逐檔 linkFile(已是同一個 inode 的不動,不同的原子替換)
  *
  * 不先清空整個目錄:切換品牌時 dev server 重啟,新 server 在這裡重建的同時
@@ -291,7 +290,7 @@ export const createShadow = async (
   ctx: ResolvedBrandOptions,
   brandConfig: BrandConfig,
 ) => {
-  checkBrandDirs(ctx, brandConfig);
+  const chain = checkBrandDirs(ctx, brandConfig);
   await claimRuntimeDir(ctx);
   await removeStaleBrandDirs(ctx);
 
@@ -309,8 +308,7 @@ export const createShadow = async (
       if (!isIgnored(ctx.ignore, rel)) wanted.set(rel, src);
     }
   };
-  if (brandConfig.extends) await collect(brandConfig.extends);
-  await collect(ctx.brand);
+  for (const link of [...chain].reverse()) await collect(link.name);
 
   await syncDir(ctx.runtimeDir, wanted);
 };
@@ -348,10 +346,11 @@ export const publicLayers = (
   if (mode === "merge" && ctx.projectPublicDir) {
     layers.push(ctx.projectPublicDir);
   }
-  if (mode !== "replace" && brandConfig.extends) {
-    layers.push(path.join(ctx.brandsDir, brandConfig.extends, "public"));
+  const [own, ...inherited] = chainDirs(ctx, brandConfig);
+  if (mode !== "replace") {
+    layers.push(...inherited.reverse().map((dir) => path.join(dir, "public")));
   }
-  layers.push(path.join(ctx.brandsDir, ctx.brand, "public"));
+  layers.push(path.join(own, "public"));
   return layers;
 };
 
@@ -435,16 +434,15 @@ export const syncPublicFile = async (
 };
 
 /**
- * dev 模式:處理 brands/<brand> 與 brands/<extends> 的檔案事件,維護 runtime 連結。
+ * dev 模式:處理繼承鏈上各品牌目錄的檔案事件,維護 runtime 連結。
  * 回傳的 handler 掛在 Vite server.watcher 的 "all" 事件上,非相關路徑一律 no-op。
  *
- * 事件對應:
- * - brand add       → 直接 link(蓋掉原本連到 extends 的檔)
- * - brand unlink    → extends 有同名檔就改連 extends 版本,沒有才移除 runtime 檔
- * - extends add      → 僅當 brand 沒有同名檔時才 link
- * - extends unlink   → 僅當 brand 沒有同名檔時才移除 runtime 檔
- * - change          → 就地寫入因同 inode 天然生效;原子寫入(先寫 temp 檔再 rename
- *                     覆蓋,JetBrains safe write 等編輯器預設)會換 inode,linkFile 比對後重連
+ * 不分事件種類、也不分檔案在鏈上的哪一層,一律重新決定這個相對路徑該連到誰:
+ * 鏈上由近到遠第一個有這個檔案的品牌。都沒有就移除 runtime 檔。
+ * - 新增、刪除覆蓋檔 → 換成新的贏家;直接換過去、不先刪,中間不會有檔案不存在的空窗
+ * - 被更近的品牌蓋住的檔案有變動 → 贏家沒變,linkFile 比對 inode 後什麼都不做
+ * - change → 就地寫入因同 inode 天然生效;原子寫入(先寫 temp 檔再 rename
+ *            覆蓋,JetBrains safe write 等編輯器預設)會換 inode,linkFile 比對後重連
  */
 /** file 在 dir 之下時回傳相對路徑,否則 null */
 const relIn = (dir: string, file: string) => {
@@ -452,57 +450,35 @@ const relIn = (dir: string, file: string) => {
   return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : null;
 };
 
+/** file 在 dirs 的某一個之下時回傳相對路徑,否則 null */
+const relInAny = (dirs: string[], file: string) => {
+  for (const dir of dirs) {
+    const rel = relIn(dir, file);
+    if (rel) return rel;
+  }
+  return null;
+};
+
 export const createShadowHandler = (
   ctx: ResolvedBrandOptions,
   brandConfig: BrandConfig,
 ) => {
-  const brandDir = path.join(ctx.brandsDir, ctx.brand);
-  const extendsDir = brandConfig.extends
-    ? path.join(ctx.brandsDir, brandConfig.extends)
-    : null;
+  const dirs = chainDirs(ctx, brandConfig);
 
   return async (evt: string, file: string) => {
-    if (evt === "change") {
-      const brandRel = relIn(brandDir, file);
-      const rel = brandRel ?? (extendsDir ? relIn(extendsDir, file) : null);
-      if (!rel || isIgnored(ctx.ignore, rel)) return;
-      // extends 檔被當前品牌覆蓋 → runtime 連的是 brand 版本,不受影響
-      if (!brandRel && existsSync(path.join(brandDir, rel))) return;
-      await linkFile(file, path.join(ctx.runtimeDir, rel));
-      return;
-    }
+    if (evt !== "add" && evt !== "unlink" && evt !== "change") return;
+    const rel = relInAny(dirs, file);
+    if (!rel || isIgnored(ctx.ignore, rel)) return;
 
-    if (evt !== "add" && evt !== "unlink") return;
-
-    const brandRel = relIn(brandDir, file);
-    if (brandRel) {
-      if (isIgnored(ctx.ignore, brandRel)) return;
-      const runtimeFile = path.join(ctx.runtimeDir, brandRel);
-      if (evt === "add") {
-        await linkFile(file, runtimeFile);
-      } else {
-        // 有 extends 版本就直接換過去,不先刪:中間不會有檔案不存在的空窗
-        const extendsFile = extendsDir && path.join(extendsDir, brandRel);
-        if (extendsFile && existsSync(extendsFile)) {
-          await linkFile(extendsFile, runtimeFile);
-        } else if (existsSync(runtimeFile)) {
-          await fs.unlink(runtimeFile);
-        }
+    const runtimeFile = path.join(ctx.runtimeDir, rel);
+    for (const dir of dirs) {
+      const src = path.join(dir, rel);
+      if (statSync(src, { throwIfNoEntry: false })?.isFile()) {
+        await linkFile(src, runtimeFile);
+        return;
       }
-      return;
     }
-
-    const extRel = extendsDir && relIn(extendsDir, file);
-    if (!extRel || isIgnored(ctx.ignore, extRel)) return;
-    // 當前品牌有同名檔 → runtime 連的是 brand 版本,extends 的變動不影響
-    if (existsSync(path.join(brandDir, extRel))) return;
-
-    const runtimeFile = path.join(ctx.runtimeDir, extRel);
-    if (evt === "add") {
-      await linkFile(file, runtimeFile);
-    } else if (existsSync(runtimeFile)) {
-      await fs.unlink(runtimeFile);
-    }
+    if (existsSync(runtimeFile)) await fs.unlink(runtimeFile);
   };
 };
 
@@ -535,16 +511,16 @@ export const createWatchHandler = (
 ) => {
   let brandConfig = initialConfig;
   let handler = createShadowHandler(ctx, brandConfig);
+  /** 繼承鏈上的品牌目錄。鏈只會因為其中某個 config.jsonc 變動而改變,所以跟著 brandConfig 一起更新 */
+  let dirs = chainDirs(ctx, brandConfig);
 
-  /** 監聽清單依 extends 而變,每次事件都要重算 */
+  /** 鏈上每個品牌的 config 檔:任何一個變了,繼承關係、title、public 設定都可能不同 */
   const configFiles = () =>
-    [ctx.brand, brandConfig.extends]
-      .filter((b): b is string => Boolean(b))
-      .flatMap((brand) =>
-        ["config.jsonc", "config.json"].map((f) =>
-          normalizePath(path.join(ctx.brandsDir, brand, f)),
-        ),
-      );
+    dirs.flatMap((dir) =>
+      ["config.jsonc", "config.json"].map((f) =>
+        normalizePath(path.join(dir, f)),
+      ),
+    );
 
   const onEvent = async (evt: string, file: string) => {
     if (configFiles().includes(normalizePath(file))) {
@@ -552,6 +528,7 @@ export const createWatchHandler = (
       await createShadow(ctx, brandConfig);
       await createPublicShadow(ctx, brandConfig);
       handler = createShadowHandler(ctx, brandConfig);
+      dirs = chainDirs(ctx, brandConfig);
       deps.fullReload();
       return;
     }
@@ -567,12 +544,7 @@ export const createWatchHandler = (
     // 模組圖掛的是 runtime 路徑,brands/ 的事件 Vite 不會自己觸發 HMR;
     // 且原子寫入存檔可能以 unlink+add 而非 change 呈現 —— 因此在連結
     // 維護完成後,由這裡統一對 runtime 模組觸發 reload。
-    const brandDir = path.join(ctx.brandsDir, ctx.brand);
-    const extendsDir = brandConfig.extends
-      ? path.join(ctx.brandsDir, brandConfig.extends)
-      : null;
-    const rel =
-      relIn(brandDir, file) ?? (extendsDir ? relIn(extendsDir, file) : null);
+    const rel = relInAny(dirs, file);
     if (!rel || isIgnored(ctx.ignore, rel)) return;
 
     const runtimeFile = path.join(ctx.runtimeDir, rel);
@@ -594,6 +566,7 @@ export const createWatchHandler = (
       return queue;
     },
     getConfig: () => brandConfig,
+    getDirs: () => dirs,
   };
 };
 
@@ -724,12 +697,13 @@ export const shadowPlugin = (
     },
 
     /**
-     * 以品牌 config.jsonc 的 title(沒有時沿用 extends 品牌的)取代標題佔位符。
-     * extends 的 config 每次重讀:dev 期間它也可能被改。
+     * 以品牌 config.jsonc 的 title(沒有時沿用繼承鏈上最近一個有 title 的)取代標題佔位符。
+     * 鏈上的 config 每次重讀:dev 期間它也可能被改。
      * %VITE_TITLE% 是 Vite 原生語法(建議用法);=VITE_TITLE= 為相容保留。
      */
     transformIndexHtml(html) {
-      const title = resolveTitle(getCtx().brandsDir, currentConfig());
+      const ctx = getCtx();
+      const title = resolveTitle(ctx.brandsDir, ctx.brand, currentConfig());
       if (!title) return html;
       const safe = escapeHtml(title);
       return html
@@ -760,14 +734,8 @@ export const shadowPlugin = (
       }
 
       if (type !== "update") return;
-      const config = currentConfig();
-      const brandDir = path.join(ctx.brandsDir, ctx.brand);
-      const extendsDir = config.extends
-        ? path.join(ctx.brandsDir, config.extends)
-        : null;
-      if (relIn(brandDir, file) || (extendsDir && relIn(extendsDir, file))) {
-        return [];
-      }
+      const dirs = watch?.getDirs() ?? chainDirs(ctx, brandConfig);
+      if (relInAny(dirs, file)) return [];
     },
   };
 };

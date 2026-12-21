@@ -92,22 +92,20 @@ describe("cli actions", () => {
     expect(files).toEqual(["config.jsonc"]);
   });
 
-  it("createBrand 繼承模式:來源本身有 extends → 複製來源的檔案並改繼承其上層", async () => {
+  it("createBrand 繼承模式:來源本身有 extends → 一樣只建 config.jsonc,成為鏈上多的一層", async () => {
     const { ctx } = await setup();
 
-    // 繼承只解析一層:若設成 extends: client,base 的 views/Home.vue 會整個消失
     const created = await createBrand(ctx, "client-c", "client", false, "C");
 
-    expect(created.extends).toBe("base");
+    expect(created.extends).toBe("client");
     expect(readBrandConfig(ctx.brandsDir, "client-c")).toEqual({
       title: "C",
-      extends: "base",
+      extends: "client",
     });
-    const read = (rel: string) =>
-      readFileSync(path.join(ctx.brandsDir, "client-c", rel), "utf8");
-    expect(read("components/Logo.vue")).toBe("client-logo"); // 來源自己的檔案
-    // 上層的檔案不複製,照常透過 extends 繼承
-    expect(existsSync(path.join(ctx.brandsDir, "client-c/views"))).toBe(false);
+    // 來源與它上層的檔案都不複製,照常透過繼承鏈取得
+    expect(await fs.readdir(path.join(ctx.brandsDir, "client-c"))).toEqual([
+      "config.jsonc",
+    ]);
   });
 
   it("createBrand isolate 模式:完整複製含 extends 補檔,不設 extends", async () => {
@@ -347,7 +345,7 @@ describe("writeBrandTsconfig", () => {
     ).toEqual({ "@brand/*": ["./brands/client-b/*", "./brands/base/*"] });
   });
 
-  it("create -f 來源本身有 extends:提示改繼承上層,tsconfig 以上層為 fallback", async () => {
+  it("create -f 來源本身有 extends:tsconfig 依繼承鏈由近到遠列出每一層", async () => {
     const { root } = await setup();
     await fs.writeFile(
       path.join(root, "tsconfig.json"),
@@ -358,8 +356,8 @@ describe("writeBrandTsconfig", () => {
     process.chdir(root);
     try {
       const out = await runCli(["create", "client-c", "-f", "client"]);
-      expect(out).toContain("client itself extends base");
-      expect(out).toContain("made client-c extend base");
+      expect(out).toContain("Created brand client-c (source: client)");
+      expect(out).not.toContain("itself extends");
     } finally {
       process.chdir(cwd);
     }
@@ -367,7 +365,13 @@ describe("writeBrandTsconfig", () => {
     expect(
       readJson(path.join(root, "tsconfig.brand-client-c.json")).compilerOptions
         .paths,
-    ).toEqual({ "@brand/*": ["./brands/client-c/*", "./brands/base/*"] });
+    ).toEqual({
+      "@brand/*": [
+        "./brands/client-c/*",
+        "./brands/client/*",
+        "./brands/base/*",
+      ],
+    });
   });
 });
 

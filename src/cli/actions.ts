@@ -10,7 +10,9 @@ import {
   DEFAULT_IGNORE,
   isBrandName,
   isIgnored,
+  MAX_EXTENDS_DEPTH,
   normalizePath,
+  readBrandChain,
   readBrandConfig,
 } from "../options";
 import type { BrandConfig } from "../types";
@@ -89,12 +91,30 @@ export const checkBrands = async (
       add(name, "error", "extends itself");
     } else if (!names.has(parent)) {
       add(name, "error", `extends "${parent}", which does not exist`);
-    } else if (configs.get(parent)?.extends) {
-      add(
-        name,
-        "warning",
-        `extends "${parent}", which itself extends "${configs.get(parent)!.extends}": inheritance is one level deep, so files from "${configs.get(parent)!.extends}" are not used`,
-      );
+    } else {
+      // 沿著鏈往上走。上層的 config 讀不到(語法錯誤,上面已經回報)就停在那裡
+      const seen = [name];
+      let next: string | undefined = parent;
+      while (next && names.has(next)) {
+        if (seen.includes(next)) {
+          add(
+            name,
+            "error",
+            `has a circular extends: ${[...seen, next].join(" → ")}`,
+          );
+          break;
+        }
+        seen.push(next);
+        if (seen.length > MAX_EXTENDS_DEPTH + 1) {
+          add(
+            name,
+            "error",
+            `extends more than ${MAX_EXTENDS_DEPTH} levels deep: ${seen.join(" → ")}`,
+          );
+          break;
+        }
+        next = configs.get(next)?.extends;
+      }
     }
   }
 
@@ -116,10 +136,17 @@ export const listBrands = async (brandsDir: string) => {
   return entries
     .filter((e) => e.isDirectory() && isBrandName(e.name))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map((e) => ({
-      name: e.name,
-      config: readBrandConfig(brandsDir, e.name),
-    }));
+    .map((e) => {
+      const config = readBrandConfig(brandsDir, e.name);
+      return {
+        name: e.name,
+        config,
+        /** 繼承鏈上的品牌名,由近到遠,不含自己。鏈有問題時到出問題之前為止(check 會回報) */
+        inherits: readBrandChain(brandsDir, e.name, config, false)
+          .slice(1)
+          .map((link) => link.name),
+      };
+    });
 };
 
 /**
@@ -202,15 +229,45 @@ export const switchBrand = (ctx: CliContext, brand: string) => {
 };
 
 /**
+ * 把品牌變成不靠繼承也一樣的內容:鏈上每個品牌的檔案由近到遠補進 target(已有的不覆蓋),
+ * 回傳合併後的 config(不含 extends)。
+ *
+ * config 也要合併:title 與自訂欄位都會沿著鏈繼承,只留自己的那一份的話,
+ * 拿掉 extends 之後這些值就不見了。public 與 publicExclude 不繼承,只留品牌自己的。
+ */
+const flattenInto = async (
+  brandsDir: string,
+  brand: string,
+  target: string,
+): Promise<BrandConfig> => {
+  const [own, ...inherited] = readBrandChain(brandsDir, brand);
+  for (const link of inherited) {
+    await copyBrandFiles(
+      path.join(brandsDir, link.name),
+      target,
+      false,
+      own.config.public !== "replace",
+    );
+  }
+  const merged: BrandConfig = Object.assign(
+    {},
+    ...inherited
+      .reverse()
+      .map(({ config: { public: _p, publicExclude: _e, ...rest } }) => rest),
+    own.config,
+  );
+  delete merged.extends;
+  return merged;
+};
+
+/**
  * create:建立新品牌。
- * - 繼承模式(預設):只建 config.jsonc { title, extends: from } 的薄品牌,差異檔之後再加
- *   - from 本身也有 extends 時,繼承只解析一層,extends: from 會漏掉 from 的上層檔案
- *     → 改為複製 from 自己的檔案,並直接繼承 from 的上層(效果等同 from,但之後 from
- *     的修改不會再流到新品牌)
- * - isolate 模式:完整複製 from 品牌(含其 extends 一層的補檔),不設 extends
+ * - 繼承模式(預設):只建 config.jsonc { title, extends: from } 的薄品牌,差異檔之後再加。
+ *   from 本身有 extends 也一樣,新品牌就是繼承鏈上多的一層
+ * - isolate 模式:完整複製 from 品牌(含它整條繼承鏈補進來的檔案),不設 extends
  *
  * @param title 新品牌的頁面標題,預設為品牌名稱
- * @returns extends 為新品牌實際繼承的品牌(isolate 時為 undefined)
+ * @returns extends 為新品牌繼承的品牌(isolate 時為 undefined)
  */
 export const createBrand = async (
   ctx: CliContext,
@@ -230,31 +287,21 @@ export const createBrand = async (
     throw new Error(`Source brand does not exist: ${from}`);
   }
 
-  const fromConfig = readBrandConfig(ctx.brandsDir, from);
-  await fs.mkdir(target, { recursive: true });
-
-  if (!isolate && !fromConfig.extends) {
+  if (!isolate) {
+    await fs.mkdir(target, { recursive: true });
     writeBrandConfig(ctx.brandsDir, name, { title, extends: from });
     // 全新檔案,沒有註解可失
     return { commentsLost: false, extends: from as string | undefined };
   }
 
+  // 先確認來源的繼承鏈沒問題,再動檔案系統
+  readBrandChain(ctx.brandsDir, from);
+  await fs.mkdir(target, { recursive: true });
   await copyBrandFiles(path.join(ctx.brandsDir, from), target, true);
-  if (isolate && fromConfig.extends) {
-    await copyBrandFiles(
-      path.join(ctx.brandsDir, fromConfig.extends),
-      target,
-      false,
-      fromConfig.public !== "replace",
-    );
-  }
-
-  // 繼承模式走到這裡代表 from 有上層:沿用 from 的 extends,新品牌就是兩層而非三層
-  const config: BrandConfig = { ...fromConfig, title };
-  if (isolate) delete config.extends;
+  const config = await flattenInto(ctx.brandsDir, from, target);
   return {
-    commentsLost: writeBrandConfig(ctx.brandsDir, name, config),
-    extends: config.extends,
+    commentsLost: writeBrandConfig(ctx.brandsDir, name, { ...config, title }),
+    extends: undefined as string | undefined,
   };
 };
 
@@ -272,7 +319,8 @@ const tsconfigPath = (from: string, to: string) => {
  *
  * tsc 不經過 Vite,看不到 shadow 的組合結果:專案若把 @brand 系列 alias 的 paths
  * 直接指向某個品牌目錄,型別檢查就永遠只看那個品牌。paths 的多重 fallback 與
- * extends 同義(品牌有就用品牌的,沒有才退回來源),每個品牌一份 tsconfig 即可各自檢查。
+ * extends 同義(品牌有就用品牌的,沒有才沿著繼承鏈往上退),每個品牌一份 tsconfig 即可各自檢查。
+ * 繼承鏈是產生當下的:之後鏈上某個品牌改了 extends,這份檔案不會跟著變。
  *
  * 只在需要時產生,以下情況回傳 undefined 且不寫任何檔案:
  * - 專案沒有 tsconfig(JS 專案),或 tsconfig 讀不到、語法錯誤
@@ -312,6 +360,11 @@ export const writeBrandTsconfig = async (
       : undefined;
   };
 
+  // from 與它自己的繼承鏈,由近到遠
+  const inherited = from
+    ? readBrandChain(brandsDir, from, undefined, false).map((l) => l.name)
+    : [];
+
   let needed = false;
   // extends 會整個取代 paths 而非合併,非品牌的項目也要帶過來;基準目錄可能已經
   // 不同,所以每個 target 都重算相對路徑,不能照抄
@@ -327,7 +380,7 @@ export const writeBrandTsconfig = async (
       return [
         alias,
         [
-          ...[name, ...(from ? [from] : [])].map((brand) =>
+          ...[name, ...inherited].map((brand) =>
             path.join(brandsDir, brand, tail),
           ),
           ...abs.filter((t) => brandTail(t) === undefined),
@@ -375,7 +428,7 @@ export const writeBrandTsconfig = async (
   return { file, referenced };
 };
 
-/** isolate:把 extends 中未被覆蓋的檔案實體複製進品牌,並移除 extends 設定 */
+/** isolate:把繼承鏈上未被覆蓋的檔案實體複製進品牌,並移除 extends 設定 */
 export const isolateBrand = async (ctx: CliContext, brand: string) => {
   assertBrandName(brand);
   const config = readBrandConfig(ctx.brandsDir, brand);
@@ -385,13 +438,10 @@ export const isolateBrand = async (ctx: CliContext, brand: string) => {
     );
   }
 
-  await copyBrandFiles(
-    path.join(ctx.brandsDir, config.extends),
+  const flat = await flattenInto(
+    ctx.brandsDir,
+    brand,
     path.join(ctx.brandsDir, brand),
-    false,
-    config.public !== "replace",
   );
-
-  delete config.extends;
-  return { commentsLost: writeBrandConfig(ctx.brandsDir, brand, config) };
+  return { commentsLost: writeBrandConfig(ctx.brandsDir, brand, flat) };
 };
