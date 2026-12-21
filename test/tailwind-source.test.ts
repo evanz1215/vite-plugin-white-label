@@ -142,6 +142,14 @@ describe("真正的 Tailwind 建置", { timeout: 60_000 }, () => {
       "src/main.js",
       `import "./style.css";\nimport a from "@brand/a.js";\nimport b from "@brand/b.js";\nconsole.log(a, b, "mt-[11px] bg-brand");\n`,
     );
+    // `@import "tailwindcss"` 從專案目錄往上找 node_modules,暫存目錄裡沒有:
+    // 把本 repo 安裝的 tailwindcss 連結進去(Windows 用 junction,不需要權限)
+    await fs.mkdir(path.join(root, "node_modules"));
+    await fs.symlink(
+      realpathSync.native(path.resolve("node_modules/tailwindcss")),
+      path.join(root, "node_modules/tailwindcss"),
+      "junction",
+    );
     await write("brands/base/config.jsonc", `{}`);
     await write(
       "brands/base/tailwind.css",

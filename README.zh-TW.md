@@ -178,7 +178,7 @@ pnpm brand isolate           # 互動選單(只列出有 extends 的品牌)
 pnpm brand isolate client-a
 ```
 
-把 `extends` 品牌中未被覆蓋的檔案實體複製進來,並移除 `extends` 設定,讓品牌完全自包含。
+把 `extends` 品牌中未被覆蓋的檔案(包含 `public/`)實體複製進來,並移除 `extends` 設定,讓品牌完全自包含。品牌的 `config.jsonc` 設了 `"public": "replace"` 時,本來就用不到 `extends` 品牌的 `public/`,不會複製。CLI 讀不到 vite config,所以在那裡設定的全專案 `public: "replace"` 不會被考慮。
 
 ### `build` — 多品牌批次打包
 
@@ -235,6 +235,9 @@ export default defineConfig({
       envKey: "VITE_BRAND", // 讀取當前品牌的環境變數名
       defaultBrand: "default", // 環境變數未設定時的預設品牌
       ignore: [".DS_Store", "public/"], // 不進 shadow 的檔名/路徑片段
+      public: "merge", // 品牌使用哪幾層 public(見下方「public 目錄」)
+      publicExclude: [], // 所有品牌都不要的 public 檔案
+      publicRuntimeDir: "./.runtime/public", // public 合成目錄(記得加進 .gitignore)
       tailwind: false, // Tailwind v3 preset 同步(v4 不需要,見下方)
       aliases: {
         // 專案私有 alias(可選)
@@ -319,9 +322,39 @@ declare module "virtual:white-label" {
 
 ### public 目錄
 
-品牌有 `brands/<brand>/public` 目錄時,會自動設為 Vite 的 `publicDir`(優先於 vite config 裡的 `publicDir`);沒有就沿用 vite config 的設定(未設定則為 Vite 預設的 `<root>/public`)。因此各品牌共用的 public 可以繼續放在專案自己的 `public/`,只有需要獨立 public 的品牌才建立這個目錄。
+`public/` 和其他品牌檔案一樣逐檔合併。Vite 的 `publicDir` 會指向合成目錄 `.runtime/public/public`,由三層組成,優先順序由高到低:
 
-public 不進 shadow、也不參與繼承:Vite 的 `publicDir` 只能指向單一目錄,無法逐檔合併,所以品牌一旦有自己的 public,就需自行維護完整內容。在 dev 期間新增或移除品牌的 public 目錄,需重啟 dev server 才會生效。
+1. 品牌自己的 `brands/<brand>/public`
+2. `extends` 品牌的 `public`
+3. 專案自己的 public 目錄(vite config 的 `publicDir`,未設定則為 Vite 預設的 `<root>/public`)
+
+品牌有的檔案優先,沒有的就往下一層找。例如專案有 `public/a.png`、`public/b.png`,品牌 `client-a` 有 `public/b.png`、`c.png`,則 `client-a` 的 `a.png` 來自專案,`b.png`、`c.png` 來自品牌。共用的檔案(robots.txt、預設 favicon)可以留在專案的 `public/`,品牌只需要放要換掉的檔案。dev 期間在任何一層新增、修改、刪除檔案都會立即生效,不必重啟;建置時則把合併結果複製進 `dist/`。
+
+要改變品牌使用哪幾層,可以在 plugin 選項設定所有品牌的預設 `public`(以及選用的 `publicExclude`),再由品牌的 `config.jsonc` 覆蓋:
+
+```ts
+whiteLabel({
+  public: "merge", // 所有品牌的預設
+  publicExclude: [], // 相對於 public 目錄的 glob,例如 "a.png"、"legacy/**"
+});
+```
+
+```jsonc
+// brands/client-a/config.jsonc
+{
+  "extends": "base",
+  "public": "brand", // 覆蓋 plugin 的 public,只影響這個品牌
+  "publicExclude": ["a.png"], // 加在 plugin 的 publicExclude 之後
+}
+```
+
+| `public`  | 使用的來源                   |
+| --------- | ---------------------------- |
+| `merge`   | 品牌 → `extends` 品牌 → 專案 |
+| `brand`   | 品牌 → `extends` 品牌        |
+| `replace` | 只有品牌自己的 `public`      |
+
+會被合併進來、但品牌不想提供的檔案,品牌沒辦法刪掉,請改列在 `publicExclude`。品牌的 `public` 與 `publicExclude` 不會被繼承它的品牌沿用,也不會出現在 `virtual:white-label` 的 `config` 裡。vite config 設成 `publicDir: false` 只會拿掉專案這一層。合成目錄的位置由 `publicRuntimeDir` 設定(預設 `./.runtime/public`;Vite 提供的是其中的 `public` 子目錄,所有權標記檔因此不會被複製進 `dist/`)。
 
 ### Tailwind 品牌化
 
@@ -511,7 +544,7 @@ export default defineNuxtConfig({
 - **切換品牌。** `VITE_BRAND` 寫在 `.env`。Nuxt 會把 `.env` 載入 `process.env`,優先權高於 `.env.development`,而且只有 `.env` 改變時才會重啟。上面 script 的 `--env-file .env` 讓 `switch` 寫進 `.env`,Nuxt 就會重啟並換成新品牌。
 - **建置。** `vite-brand build` 跑的是一般的 Vite 建置,不適用 Nuxt。一次建一個品牌:`VITE_BRAND=client-a nuxt build`。
 - **頁面標題。** Nuxt 沒有 `index.html`,`%VITE_TITLE%` 不會作用。改用 `virtual:white-label` 搭配 `useHead({ title: brand.title })`。
-- **品牌的 `public/`。** 不會被提供:Nuxt 自己處理 `public/`。品牌圖片放在品牌的 `assets/`,透過 `@brand-assets` 引用。
+- **品牌的 `public/`。** 不支援:Nuxt 自己處理 `public/`。`nuxt dev` 會透過 Vite 提供合併後的品牌檔案,但 `nuxt build` 不會包含它們,dev 正常的頁面到了 production 會壞掉。品牌圖片放在品牌的 `assets/`,透過 `@brand-assets` 引用。
 - **型別檢查。** 上面的 alias 指向 runtime 目錄,所以 `nuxt typecheck` 只檢查目前的品牌。Nuxt 專案不會由 `create` 產生 `tsconfig.brand-<name>.json`。
 
 ## 運作原理
@@ -533,7 +566,7 @@ dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛�
 - `brands/` 與 `runtimeDir` 必須位於**同一磁碟分割區**(hard link 限制);跨分割區時自動 fallback 為 copy,但該模式下內容修改不會自動同步。
 - 品牌繼承只有一層:`extends` 指向的品牌自己的 `extends` 不會被遞迴解析。遇到這種設定時 plugin 會發出警告;可用 `vite-brand isolate <品牌>` 把中間那個品牌獨立成完整品牌。
 - 繼承以檔案為單位:品牌的檔案會整份取代 `extends` 品牌同路徑的檔案,檔案內容不會合併;覆蓋 JSON 或 CSS 檔時,需要的內容都得自己帶齊。
-- `runtimeDir`(預設 `.runtime/`)是產物目錄,請加進 `.gitignore`。
+- `runtimeDir` 與 `publicRuntimeDir`(預設 `.runtime/brand`、`.runtime/public`)是產物目錄,請把 `.runtime/` 加進 `.gitignore`。
 
 ## 從 `defineBrandConfig` 遷移
 

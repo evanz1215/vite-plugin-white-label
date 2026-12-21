@@ -178,7 +178,7 @@ pnpm brand isolate           # interactive menu (lists only brands with extends)
 pnpm brand isolate client-a
 ```
 
-Physically copies in the files from the `extends` brand that weren't already overridden, then removes the `extends` setting, making the brand fully self-contained.
+Physically copies in the files from the `extends` brand that weren't already overridden, `public/` included, then removes the `extends` setting, making the brand fully self-contained. When the brand's `config.jsonc` sets `"public": "replace"`, the `extends` brand's `public/` was never used and is not copied. The CLI cannot read your vite config, so a project-wide `public: "replace"` set there is not taken into account.
 
 ### `build` — batch multi-brand build
 
@@ -235,6 +235,9 @@ export default defineConfig({
       envKey: "VITE_BRAND", // env variable name that holds the active brand
       defaultBrand: "default", // fallback brand when the env variable isn't set
       ignore: [".DS_Store", "public/"], // filenames/path fragments excluded from the shadow
+      public: "merge", // which public layers brands use (see "public directory" below)
+      publicExclude: [], // public files left out of every brand
+      publicRuntimeDir: "./.runtime/public", // public composition directory (add to .gitignore)
       tailwind: false, // Tailwind v3 preset sync (not needed for v4, see below)
       aliases: {
         // project-specific aliases (optional)
@@ -319,9 +322,39 @@ declare module "virtual:white-label" {
 
 ### public directory
 
-When a brand has a `brands/<brand>/public` directory, it is automatically set as Vite's `publicDir` (taking precedence over `publicDir` in your vite config). Otherwise your vite config's setting is kept (or Vite's default `<root>/public` if unset). Public files shared by all brands can therefore stay in the project's own `public/`; only brands that need their own public create this directory.
+Like the other brand files, `public/` is merged file by file. Vite's `publicDir` points at a composed directory, `.runtime/public/public`, built from three layers, highest priority first:
 
-`public` is excluded from the shadow and does not participate in inheritance: Vite's `publicDir` can only point to a single directory and cannot be merged file by file, so once a brand has its own `public`, it must maintain the complete contents. Adding or removing a brand's `public` directory during dev requires restarting the dev server.
+1. the brand's `brands/<brand>/public`
+2. the `extends` brand's `public`
+3. the project's own public directory (your vite config's `publicDir`, or Vite's default `<root>/public`)
+
+A file the brand has wins; a file it lacks comes from the next layer down. For example, with `public/a.png` and `public/b.png` in the project and `brands/client-a/public/b.png` and `c.png` in the brand, `client-a` serves `a.png` from the project and `b.png` and `c.png` from the brand. Shared files (robots.txt, the default favicon) can stay in the project's `public/`; a brand only adds the files it changes. Adding, editing or deleting files in any layer during dev takes effect without a restart, and a build copies the merged result into `dist/`.
+
+To change which layers a brand uses, set `public` (and optionally `publicExclude`) in the plugin options for every brand, and override them in a brand's `config.jsonc`:
+
+```ts
+whiteLabel({
+  public: "merge", // default for every brand
+  publicExclude: [], // globs relative to the public directory, e.g. "a.png", "legacy/**"
+});
+```
+
+```jsonc
+// brands/client-a/config.jsonc
+{
+  "extends": "base",
+  "public": "brand", // overrides the plugin's public for this brand
+  "publicExclude": ["a.png"], // added to the plugin's publicExclude
+}
+```
+
+| `public`  | Layers used                       |
+| --------- | --------------------------------- |
+| `merge`   | brand → `extends` brand → project |
+| `brand`   | brand → `extends` brand           |
+| `replace` | the brand's own `public` only     |
+
+A file that would be merged in but that the brand must not serve cannot be deleted by the brand; list it in `publicExclude` instead. A brand's `public` and `publicExclude` are not inherited by the brands that extend it, and they are not part of `config` in `virtual:white-label`. Setting `publicDir: false` in your vite config removes only the project layer. The composed directory's location is set with `publicRuntimeDir` (default `./.runtime/public`; Vite serves its `public` subdirectory, so the ownership marker is never copied into `dist/`).
 
 ### Tailwind branding
 
@@ -511,7 +544,7 @@ How it differs from a plain Vite app:
 - **Switching brands.** Keep `VITE_BRAND` in `.env`. Nuxt loads `.env` into `process.env`, which wins over `.env.development`, and it restarts only when `.env` changes. The `--env-file .env` in the script above makes `switch` write there, so Nuxt restarts on the new brand.
 - **Building.** `vite-brand build` runs a plain Vite build and does not work with Nuxt. Build one brand at a time with `VITE_BRAND=client-a nuxt build`.
 - **Page title.** Nuxt has no `index.html`, so `%VITE_TITLE%` does nothing. Use `useHead({ title: brand.title })` with `virtual:white-label`.
-- **Brand `public/`.** Not served: Nuxt serves `public/` itself. Put brand images under the brand's `assets/` and import them through `@brand-assets`.
+- **Brand `public/`.** Not supported: Nuxt serves `public/` itself. `nuxt dev` does serve the merged brand files through Vite, but `nuxt build` leaves them out, so a page that works in dev breaks in production. Put brand images under the brand's `assets/` and import them through `@brand-assets`.
 - **Type checking.** The aliases above point at the runtime directory, so `nuxt typecheck` checks the active brand only. `create` does not write `tsconfig.brand-<name>.json` for Nuxt projects.
 
 ## How it works
@@ -533,7 +566,7 @@ In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the mod
 - `brands/` and `runtimeDir` must be on the **same filesystem partition** (a hard-link constraint); across partitions it automatically falls back to copying, but in that mode content changes are not automatically synced.
 - Brand inheritance is only one level deep: an `extends` brand's own `extends` is not resolved recursively. The plugin warns when it finds one; `vite-brand isolate <brand>` turns the middle brand into a self-contained one.
 - Inheritance works file by file: a brand's file replaces the `extends` brand's file at the same path entirely. File contents are never merged, so a brand that overrides a JSON or CSS file has to carry everything it needs from it.
-- `runtimeDir` (default `.runtime/`) is a build artifact directory — add it to `.gitignore`.
+- `runtimeDir` and `publicRuntimeDir` (default `.runtime/brand` and `.runtime/public`) are build artifact directories — add `.runtime/` to `.gitignore`.
 
 ## Migrating from `defineBrandConfig`
 

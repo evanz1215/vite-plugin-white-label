@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
-import { existsSync, realpathSync } from "fs";
+import { existsSync } from "fs";
 import path from "path";
-import { normalizePath, resolveConfig } from "vite";
+import { resolveConfig } from "vite";
 import type { ConfigEnv, Plugin, UserConfig } from "vite";
 import { whiteLabel, type BrandOptions } from "../src";
 import { tempDir } from "./helpers";
@@ -19,6 +19,22 @@ const runConfigHooks = (
       (p.config as Function | undefined)?.(viteConfig, env),
     ]),
   );
+
+/**
+ * 跑完 config hook 後 plugin 採用的品牌:虛擬模組輸出的 name。
+ * 是從外部觀察「plugin 解析出哪個品牌」最直接的出口。
+ */
+const brandAfterConfig = (
+  plugins: Plugin[],
+  viteConfig: UserConfig = {},
+  env?: ConfigEnv,
+): string => {
+  runConfigHooks(plugins, viteConfig, env);
+  const virtual = plugins.find((p) => p.name.endsWith(":virtual"))!;
+  const code = (virtual.load as Function)("\0virtual:white-label") as string;
+  return JSON.parse(code.replace(/^export default /, "").replace(/;\s*$/, ""))
+    .name;
+};
 
 /**
  * 以真正的 Vite resolveConfig 解析。root 只經 inline config 傳入(等同 CLI 的
@@ -102,39 +118,20 @@ describe("自訂 envKey", () => {
   it("非 VITE_ 前綴的 envKey 也能從 env 檔讀到品牌", async () => {
     const root = await tempDir("vpt-envkey-");
     await fs.writeFile(path.join(root, ".env.development"), "BRAND=client-a\n");
-    // 品牌要有 public 目錄,shadow 才會回傳帶品牌名的 publicDir
-    await fs.mkdir(path.join(root, "brands/client-a/public"), {
-      recursive: true,
-    });
 
     const plugins = whiteLabel({ envKey: "BRAND", defaultBrand: "base" });
-    // publicDir 帶品牌名,是唯一能從 config 觀察到當前品牌的出口
-    expect(runConfigHooks(plugins, { root }).shadow.publicDir).toBe(
-      path.join(root, "brands/client-a/public"),
-    );
+    expect(brandAfterConfig(plugins, { root })).toBe("client-a");
   });
 });
 
 describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", () => {
   const setup = async () => {
     const root = await tempDir("vpt-root-");
-    for (const brand of ["base", "client-a", "client-b"]) {
-      await fs.mkdir(path.join(root, "brands", brand, "public"), {
-        recursive: true,
-      });
-    }
-    const publicOf = (brand: string) =>
-      path.join(root, "brands", brand, "public");
-
-    return {
-      root,
-      plugins: whiteLabel({ defaultBrand: "base" }),
-      publicOf,
-    };
+    return { root, plugins: whiteLabel({ defaultBrand: "base" }) };
   };
 
   it("相對路徑選項以 root 為基準;env 檔預設從 root 讀", async () => {
-    const { root, plugins, publicOf } = await setup();
+    const { root, plugins } = await setup();
     await fs.writeFile(
       path.join(root, ".env.development"),
       "VITE_BRAND=client-a\n",
@@ -144,11 +141,11 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
     expect(hooks.alias.resolve.alias["@brand"]).toBe(
       path.join(root, ".runtime/brand"),
     );
-    expect(hooks.shadow.publicDir).toBe(publicOf("client-a"));
+    expect(brandAfterConfig(plugins, { root })).toBe("client-a");
   });
 
   it("envDir:相對於 root 解析,設了就不讀 root 的 env 檔", async () => {
-    const { root, plugins, publicOf } = await setup();
+    const { root, plugins } = await setup();
     await fs.writeFile(
       path.join(root, ".env.development"),
       "VITE_BRAND=client-a\n",
@@ -159,18 +156,14 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
       "VITE_BRAND=client-b\n",
     );
 
-    expect(
-      runConfigHooks(plugins, { root, envDir: "env" }).shadow.publicDir,
-    ).toBe(publicOf("client-b"));
+    expect(brandAfterConfig(plugins, { root, envDir: "env" })).toBe("client-b");
 
     // envDir: false → 不讀任何 env 檔,退回 defaultBrand
-    expect(
-      runConfigHooks(plugins, { root, envDir: false }).shadow.publicDir,
-    ).toBe(publicOf("base"));
+    expect(brandAfterConfig(plugins, { root, envDir: false })).toBe("base");
   });
 
   it("mode 取 config hook 收到的最終值(含 --mode 與設定檔的 mode)", async () => {
-    const { root, plugins, publicOf } = await setup();
+    const { root, plugins } = await setup();
     await fs.writeFile(
       path.join(root, ".env.development"),
       "VITE_BRAND=client-a\n",
@@ -181,55 +174,12 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
     );
 
     expect(
-      runConfigHooks(plugins, { root }, { mode: "staging", command: "build" })
-        .shadow.publicDir,
-    ).toBe(publicOf("client-b"));
-  });
-});
-
-describe("publicDir(經 Vite resolveConfig 實際解析)", () => {
-  const setup = async () => {
-    // Vite 會把使用者設定(或預設)的 publicDir 轉成真實路徑;Windows runner 的
-    // os.tmpdir() 是 8.3 短檔名(RUNNER~1),期望值也得用真實路徑才比得起來
-    const root = realpathSync.native(await tempDir("vpt-public-"));
-    await fs.mkdir(path.join(root, "brands/with-public/public"), {
-      recursive: true,
-    });
-    await fs.mkdir(path.join(root, "brands/no-public"), { recursive: true });
-    await fs.mkdir(path.join(root, "brands/file-public"), { recursive: true });
-    await fs.writeFile(path.join(root, "brands/file-public/public"), "");
-
-    const publicDirOf = async (brand: string, user: UserConfig = {}) =>
-      (await resolveIn(root, { defaultBrand: brand }, user)).publicDir;
-    const at = (rel: string) => normalizePath(path.join(root, rel));
-
-    return {
-      publicDirOf,
-      at,
-    };
-  };
-
-  it("品牌有 public 目錄 → 接管,且優先於使用者設定", async () => {
-    const { publicDirOf, at } = await setup();
-    expect(await publicDirOf("with-public")).toBe(
-      at("brands/with-public/public"),
-    );
-    expect(await publicDirOf("with-public", { publicDir: "static" })).toBe(
-      at("brands/with-public/public"),
-    );
-  });
-
-  it("品牌沒有 public 目錄 → 保留使用者設定,未設定則為 Vite 預設", async () => {
-    const { publicDirOf, at } = await setup();
-    expect(await publicDirOf("no-public", { publicDir: "static" })).toBe(
-      at("static"),
-    );
-    expect(await publicDirOf("no-public")).toBe(at("public"));
-  });
-
-  it("品牌下的 public 是檔案而非目錄 → 不接管", async () => {
-    const { publicDirOf, at } = await setup();
-    expect(await publicDirOf("file-public")).toBe(at("public"));
+      brandAfterConfig(
+        plugins,
+        { root },
+        { mode: "staging", command: "build" },
+      ),
+    ).toBe("client-b");
   });
 });
 

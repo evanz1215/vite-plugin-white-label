@@ -1,3 +1,11 @@
+/**
+ * public 目錄的來源(優先順序由左至右):
+ * - "merge":品牌 → extends 品牌 → 專案的 public,逐檔合併
+ * - "brand":品牌 → extends 品牌,略過專案的 public
+ * - "replace":只用品牌自己的 public
+ */
+export type PublicMode = "merge" | "brand" | "replace";
+
 export interface BrandOptions {
   /** 品牌目錄,相對於專案根目錄。預設 "./brands" */
   brandsDir?: string;
@@ -9,6 +17,15 @@ export interface BrandOptions {
   defaultBrand?: string;
   /** shadow 忽略清單(檔名或路徑片段)。預設 [".DS_Store", "public/"] */
   ignore?: string[];
+  /** 所有品牌 public 目錄的預設來源,品牌的 config.jsonc 可以覆蓋。預設 "merge" */
+  public?: PublicMode;
+  /**
+   * 合併後要排除的 public 檔案(glob,相對於 public 目錄,例如 "a.png"、"legacy/**")。
+   * 品牌 config.jsonc 的 publicExclude 會加在這份清單之後。預設 []
+   */
+  publicExclude?: string[];
+  /** public 合成目錄。預設 "./.runtime/public" */
+  publicRuntimeDir?: string;
   /** Tailwind v3 品牌 preset 同步(v4 CSS-first 不需要,品牌 CSS 直接走 shadow)。預設 false */
   tailwind?: boolean | { presetPath?: string };
   /**
@@ -28,6 +45,11 @@ export interface ResolvedBrandOptions {
   runtimeDir: string;
   brand: string;
   ignore: string[];
+  public: PublicMode;
+  publicExclude: string[];
+  publicRuntimeDir: string;
+  /** 專案自己的 public 目錄(使用者的 publicDir,預設 <root>/public);publicDir: false 時為 undefined */
+  projectPublicDir: string | undefined;
   tailwind: false | { presetPath: string };
   aliases: Record<string, string>;
 }
@@ -38,5 +60,9 @@ export interface BrandConfig {
   title?: string;
   /** 繼承的品牌名稱 */
   extends?: string;
+  /** 這個品牌 public 目錄的來源,覆蓋 plugin 的 public 選項。不繼承自 extends 品牌 */
+  public?: PublicMode;
+  /** 這個品牌額外排除的 public 檔案,加在 plugin 的 publicExclude 之後。不繼承自 extends 品牌 */
+  publicExclude?: string[];
   [key: string]: unknown;
 }

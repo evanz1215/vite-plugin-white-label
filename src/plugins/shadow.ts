@@ -248,17 +248,135 @@ export const createShadow = async (
   if (brandConfig.extends) await collect(brandConfig.extends);
   await collect(ctx.brand);
 
-  await pruneRuntimeDir(ctx.runtimeDir, wanted);
+  await syncDir(ctx.runtimeDir, wanted);
+};
+
+/** 讓 dir 的內容剛好是 wanted(相對路徑 → 來源):刪多餘的,其餘逐檔 linkFile */
+const syncDir = async (dir: string, wanted: Map<string, string>) => {
+  await pruneRuntimeDir(dir, wanted);
   // 每個目的路徑互不重疊,可平行處理。用 allSettled 等全部結束才回報失敗:
   // Promise.all 會在第一個失敗時就 reject,其他檔案還在重試 rename,
   // 呼叫端(下一次重建、測試)會跟還沒收完的暫存檔與遲到的 rename 撞在一起
   const results = await Promise.allSettled(
-    [...wanted].map(([rel, src]) =>
-      linkFile(src, path.join(ctx.runtimeDir, rel)),
-    ),
+    [...wanted].map(([rel, src]) => linkFile(src, path.join(dir, rel))),
   );
   const failed = results.find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
+};
+
+/**
+ * Vite 實際使用的 public 目錄。放在 publicRuntimeDir 底下一層:所有權 marker 放在
+ * publicRuntimeDir,不能跟 public 檔案放一起 —— Vite 建置時會把 public 目錄整個
+ * 複製進 outDir,marker 會跟著出現在網站上。
+ */
+export const servedPublicDir = (ctx: ResolvedBrandOptions) =>
+  path.join(ctx.publicRuntimeDir, "public");
+
+/** 品牌實際採用的 public 設定:品牌 config.jsonc 覆蓋 plugin 選項,不繼承 extends 品牌的 */
+export const publicSettings = (
+  ctx: ResolvedBrandOptions,
+  brandConfig: BrandConfig,
+) => ({
+  mode: brandConfig.public ?? ctx.public,
+  exclude: [...ctx.publicExclude, ...(brandConfig.publicExclude ?? [])],
+});
+
+/** public 的來源目錄,優先順序高的在後(與 createShadow 的 collect 順序相同) */
+export const publicLayers = (
+  ctx: ResolvedBrandOptions,
+  brandConfig: BrandConfig,
+) => {
+  const { mode } = publicSettings(ctx, brandConfig);
+  const layers: string[] = [];
+  if (mode === "merge" && ctx.projectPublicDir) {
+    layers.push(ctx.projectPublicDir);
+  }
+  if (mode !== "replace" && brandConfig.extends) {
+    layers.push(path.join(ctx.brandsDir, brandConfig.extends, "public"));
+  }
+  layers.push(path.join(ctx.brandsDir, ctx.brand, "public"));
+  return layers;
+};
+
+/**
+ * public 檔案(相對於 public 目錄)是否不放進合成目錄:publicExclude 的 glob,
+ * 以及 ignore 的檔名項目(.DS_Store)。ignore 的 "public/" 是給品牌 shadow 用的,
+ * 在這裡套用的話,public 底下名為 public 的子目錄會被誤刪
+ */
+const isPublicExcluded = (
+  ctx: ResolvedBrandOptions,
+  exclude: string[],
+  rel: string,
+) => {
+  const p = normalizePath(rel);
+  return (
+    exclude.some((pattern) => path.posix.matchesGlob(p, pattern)) ||
+    isIgnored(
+      ctx.ignore.filter((item) => item !== "public/"),
+      p,
+    )
+  );
+};
+
+/**
+ * 把 public 合成目錄同步成各來源逐檔合併的結果(見 publicLayers),做法與 createShadow 相同。
+ */
+export const createPublicShadow = async (
+  ctx: ResolvedBrandOptions,
+  brandConfig: BrandConfig,
+) => {
+  await claimRuntimeDir(ctx.publicRuntimeDir);
+  const served = servedPublicDir(ctx);
+  await fs.mkdir(served, { recursive: true });
+  const { exclude } = publicSettings(ctx, brandConfig);
+
+  const wanted = new Map<string, string>();
+  for (const dir of publicLayers(ctx, brandConfig)) {
+    if (!isDir(dir)) continue;
+    const files = await fs.readdir(dir, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    for (const f of files) {
+      if (!f.isFile()) continue;
+      const src = path.join(f.parentPath, f.name);
+      const rel = path.relative(dir, src);
+      if (!isPublicExcluded(ctx, exclude, rel)) wanted.set(rel, src);
+    }
+  }
+  await syncDir(served, wanted);
+};
+
+/**
+ * dev 模式:任一來源的 public 檔案有變動,就重新決定這個路徑該連到哪個來源
+ * (優先順序最高、檔案還在的那一層),都沒有就從合成目錄移除。
+ * 回傳 false 表示 file 不在任何 public 來源裡。
+ */
+export const syncPublicFile = async (
+  ctx: ResolvedBrandOptions,
+  brandConfig: BrandConfig,
+  file: string,
+) => {
+  const layers = publicLayers(ctx, brandConfig);
+  const rel = layers
+    .map((dir) => relIn(dir, file))
+    .find((r): r is string => r !== null);
+  if (!rel) return false;
+  const { exclude } = publicSettings(ctx, brandConfig);
+  if (isPublicExcluded(ctx, exclude, rel)) return true;
+
+  const target = path.join(servedPublicDir(ctx), rel);
+  for (const dir of [...layers].reverse()) {
+    const src = path.join(dir, rel);
+    if (statSync(src, { throwIfNoEntry: false })?.isFile()) {
+      await linkFile(src, target);
+      return true;
+    }
+  }
+  if (statSync(target, { throwIfNoEntry: false })?.isFile()) {
+    await fs.unlink(target);
+  }
+  return true;
 };
 
 /**
@@ -377,9 +495,16 @@ export const createWatchHandler = (
     if (configFiles().includes(normalizePath(file))) {
       brandConfig = readBrandConfig(ctx.brandsDir, ctx.brand);
       await createShadow(ctx, brandConfig);
+      await createPublicShadow(ctx, brandConfig);
       handler = createShadowHandler(ctx, brandConfig);
       deps.fullReload();
       return;
+    }
+
+    // public 檔案不經過模組圖,Vite 直接從 public 目錄提供:同步好就完成了。
+    // 只看檔案事件:整個目錄被移走時,chokidar 也會對底下每個檔案發 unlink
+    if (evt === "add" || evt === "change" || evt === "unlink") {
+      await syncPublicFile(ctx, brandConfig, file);
     }
 
     await handler(evt, file);
@@ -455,16 +580,11 @@ export const shadowPlugin = (
     enforce: "pre",
 
     /**
-     * 品牌有自己的 public 目錄才接管 publicDir;沒有就不回傳,保留使用者設定
-     * (或 Vite 預設的 <root>/public)—— 無條件覆蓋會讓專案原本的 public 靜默消失。
-     * public 不參與 extends:publicDir 只能指向單一目錄,無法像 shadow 逐檔合併。
+     * publicDir 一律指向 public 合成目錄。使用者原本設定的 publicDir(或 Vite 預設的
+     * <root>/public)成為合成的其中一層,在 context 解析時已記為 projectPublicDir。
      */
     config() {
-      const ctx = getCtx();
-      const brandPublic = path.join(ctx.brandsDir, ctx.brand, "public");
-      return statSync(brandPublic, { throwIfNoEntry: false })?.isDirectory()
-        ? { publicDir: brandPublic }
-        : undefined;
+      return { publicDir: servedPublicDir(getCtx()) };
     },
 
     async configResolved() {
@@ -472,6 +592,7 @@ export const shadowPlugin = (
       try {
         brandConfig = readBrandConfig(ctx.brandsDir, ctx.brand);
         await createShadow(ctx, brandConfig);
+        await createPublicShadow(ctx, brandConfig);
       } catch (err) {
         onFailed(err); // 不轉發的話 tailwind 的 await shadowReady 會永久 pending
         throw err;
@@ -483,6 +604,8 @@ export const shadowPlugin = (
       const ctx = getCtx();
       const { watcher } = server;
       watcher.add(ctx.brandsDir);
+      // 專案的 public 通常在 root 底下,Vite 本來就監看;設在 root 以外時要另外加
+      if (ctx.projectPublicDir) watcher.add(ctx.projectPublicDir);
       servers.push({ server, watcher });
 
       // Vite 的模組圖用真實路徑:專案路徑經過連結時(例如 macOS 的 /var 其實是

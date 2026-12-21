@@ -324,11 +324,6 @@ export const run = async (argv: string[], io: RunIO = {}) => {
               `${yellow("!")} Add it to the references in tsconfig.json, or check it with tsc -p ${tsconfig.file}\n`,
           );
         }
-        if (existsSync(path.join(ctx.brandsDir, from, "public"))) {
-          output.write(
-            `${yellow("!")} The source brand has a public directory, which is neither copied nor inherited: set it up yourself\n`,
-          );
-        }
         break;
       }
 

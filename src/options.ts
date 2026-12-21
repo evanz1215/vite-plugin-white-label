@@ -1,11 +1,37 @@
 import path from "path";
 import { existsSync, readFileSync } from "fs";
 import json5 from "json5";
-import type { ResolvedBrandOptions, BrandConfig, BrandOptions } from "./types";
+import type {
+  ResolvedBrandOptions,
+  BrandConfig,
+  BrandOptions,
+  PublicMode,
+} from "./types";
 
 export const DEFAULT_IGNORE = [".DS_Store", "public/"];
 
 export const DEFAULT_ENV_KEY = "VITE_BRAND";
+
+export const PUBLIC_MODES: readonly PublicMode[] = [
+  "merge",
+  "brand",
+  "replace",
+];
+
+/** 設定值來自使用者手寫的 vite.config 或 config.jsonc,打錯字要明確報錯而不是靜默忽略 */
+const checkPublicOptions = (where: string, mode: unknown, exclude: unknown) => {
+  if (mode !== undefined && !PUBLIC_MODES.includes(mode as PublicMode)) {
+    throw new Error(
+      `public in ${where} must be one of ${PUBLIC_MODES.map((m) => `"${m}"`).join(", ")}, got ${JSON.stringify(mode)}`,
+    );
+  }
+  if (
+    exclude !== undefined &&
+    !(Array.isArray(exclude) && exclude.every((e) => typeof e === "string"))
+  ) {
+    throw new Error(`publicExclude in ${where} must be an array of strings`);
+  }
+};
 
 /**
  * 品牌名只允許小寫英數與 -,不得含路徑分隔符、`..` 或磁碟代號。
@@ -42,18 +68,51 @@ export const resolveOptions = (
   options: BrandOptions,
   env: Record<string, string | undefined>,
   root: string,
+  /** 使用者的 Vite publicDir 設定(未解析) */
+  publicDir?: string | false,
 ): ResolvedBrandOptions => {
   const envKey = options.envKey ?? DEFAULT_ENV_KEY;
   // brand 來自 env 檔或使用者設定,是 path.join 的直接輸入 → 邊界驗證
   const brand = assertBrandName(
     env[envKey] ?? options.defaultBrand ?? "default",
   );
+  checkPublicOptions(
+    "the whiteLabel options",
+    options.public,
+    options.publicExclude,
+  );
+
+  const publicRuntimeDir = path.resolve(
+    root,
+    options.publicRuntimeDir ?? "./.runtime/public",
+  );
+  // 與 Vite 相同:false 或空字串代表不用 public 目錄,相對路徑以 root 解析
+  const projectPublicDir =
+    publicDir === false || publicDir === ""
+      ? undefined
+      : path.resolve(root, publicDir ?? "public");
+
+  // 合成目錄在專案 public 裡面的話(publicDir: "."),合併時會把自己也讀進來
+  if (projectPublicDir && relInOrSame(projectPublicDir, publicRuntimeDir)) {
+    throw new Error(
+      `[vite-plugin-white-label] publicRuntimeDir (${publicRuntimeDir}) is inside the public directory (${projectPublicDir}). ` +
+        `Point publicDir at a dedicated directory, or move publicRuntimeDir outside it.`,
+    );
+  }
 
   return {
     brandsDir: path.resolve(root, options.brandsDir ?? "./brands"),
     runtimeDir: path.resolve(root, options.runtimeDir ?? "./.runtime/brand"),
     brand,
     ignore: options.ignore ?? DEFAULT_IGNORE,
+    public: options.public ?? "merge",
+    publicExclude: options.publicExclude ?? [],
+    publicRuntimeDir,
+    // 指向合成目錄本身的話(框架把上一次解析的設定帶進來)不能再當來源,否則會自己合併自己
+    projectPublicDir:
+      projectPublicDir && relInOrSame(publicRuntimeDir, projectPublicDir)
+        ? undefined
+        : projectPublicDir,
     tailwind: options.tailwind
       ? {
           presetPath: path.resolve(
@@ -66,6 +125,12 @@ export const resolveOptions = (
       : false,
     aliases: resolveAliases(options.aliases ?? {}, root),
   };
+};
+
+/** target 是 base 本身或在 base 之下 */
+const relInOrSame = (base: string, target: string) => {
+  const rel = path.relative(base, target);
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
 };
 
 /**
@@ -124,6 +189,7 @@ export const readBrandConfig = (
       if (config.title !== undefined && typeof config.title !== "string") {
         throw new Error(`title in brand ${brand} must be a string`);
       }
+      checkPublicOptions(`brand ${brand}`, config.public, config.publicExclude);
       return config;
     }
   }

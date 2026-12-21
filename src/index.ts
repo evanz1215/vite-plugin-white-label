@@ -34,7 +34,7 @@ const resolveContext = (
       ? process.env
       : loadEnv(mode, path.resolve(root, envDir ?? "."), envKey);
 
-  return resolveOptions(options, env, root);
+  return resolveOptions(options, env, root, config.publicDir);
 };
 
 /**

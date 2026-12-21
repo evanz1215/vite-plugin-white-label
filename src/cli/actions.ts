@@ -150,17 +150,30 @@ const writeBrandConfig = (
 };
 
 /** 複製 srcDir 下的檔案到 destDir;overwrite=false 時已存在的檔案跳過 */
-const copyBrandFiles = (srcDir: string, destDir: string, overwrite: boolean) =>
-  fs.cp(srcDir, destDir, {
+/**
+ * 複製品牌檔案。public 也會被合併,所以一起複製;只有 withPublic 為 false 時略過
+ * (品牌的 public 設成 "replace",本來就用不到 extends 品牌的 public)。
+ */
+const copyBrandFiles = (
+  srcDir: string,
+  destDir: string,
+  overwrite: boolean,
+  withPublic = true,
+) => {
+  const ignore = withPublic
+    ? DEFAULT_IGNORE.filter((item) => item !== "public/")
+    : DEFAULT_IGNORE;
+  return fs.cp(srcDir, destDir, {
     recursive: true,
     force: overwrite,
     errorOnExist: false,
     // 比對基準是相對於來源品牌目錄的路徑,srcDir 自身(rel === "")一律放行
     filter: (src) => {
       const rel = path.relative(srcDir, src);
-      return rel === "" || !isIgnored(DEFAULT_IGNORE, rel);
+      return rel === "" || !isIgnored(ignore, rel);
     },
   });
+};
 
 /**
  * switch:就地替換 env 檔中品牌變數所在的那一行,其餘位元組完全不動。
@@ -232,6 +245,7 @@ export const createBrand = async (
       path.join(ctx.brandsDir, fromConfig.extends),
       target,
       false,
+      fromConfig.public !== "replace",
     );
   }
 
@@ -375,6 +389,7 @@ export const isolateBrand = async (ctx: CliContext, brand: string) => {
     path.join(ctx.brandsDir, config.extends),
     path.join(ctx.brandsDir, brand),
     false,
+    config.public !== "replace",
   );
 
   delete config.extends;

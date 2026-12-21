@@ -178,7 +178,7 @@ pnpm brand isolate           # 対話メニュー(extends を持つブランド�
 pnpm brand isolate client-a
 ```
 
-`extends` 先のブランドの中で、まだ上書きされていないファイルを実体としてコピーし、`extends` 設定を削除して、ブランドを完全に自己完結させます。
+`extends` 先のブランドの中で、まだ上書きされていないファイル(`public/` を含む)を実体としてコピーし、`extends` 設定を削除して、ブランドを完全に自己完結させます。ブランドの `config.jsonc` に `"public": "replace"` がある場合、`extends` 先の `public/` はもともと使われないためコピーしません。CLI は vite config を読めないため、そこでプロジェクト全体に設定した `public: "replace"` は考慮されません。
 
 ### `build` — マルチブランド一括ビルド
 
@@ -235,6 +235,9 @@ export default defineConfig({
       envKey: "VITE_BRAND", // 現在のブランドを読み取る環境変数名
       defaultBrand: "default", // 環境変数が未設定の場合のデフォルトブランド
       ignore: [".DS_Store", "public/"], // シャドウに含めないファイル名・パス断片
+      public: "merge", // ブランドが使う public の層(下記「public ディレクトリ」参照)
+      publicExclude: [], // 全ブランドで除外する public ファイル
+      publicRuntimeDir: "./.runtime/public", // public の合成先ディレクトリ(.gitignore に追加すること)
       tailwind: false, // Tailwind v3 preset の同期(v4 では不要、下記参照)
       aliases: {
         // プロジェクト固有の alias(任意)
@@ -319,9 +322,39 @@ declare module "virtual:white-label" {
 
 ### public ディレクトリ
 
-ブランドに `brands/<brand>/public` ディレクトリがある場合、自動的に Vite の `publicDir` として設定されます(vite config の `publicDir` より優先)。ない場合は vite config の設定がそのまま使われます(未設定なら Vite のデフォルト `<root>/public`)。そのため全ブランド共通の public はプロジェクト自身の `public/` に置いたままにでき、独自の public が必要なブランドだけがこのディレクトリを作成します。
+`public/` も他のブランドファイルと同じくファイル単位でマージされます。Vite の `publicDir` は合成ディレクトリ `.runtime/public/public` を指し、次の 3 層から作られます(優先度の高い順):
 
-public はシャドウに含まれず、継承の対象にもなりません:Vite の `publicDir` は単一のディレクトリしか指せず、ファイル単位でマージできないため、ブランドが独自の public を持つ場合はその内容をすべて自身で維持する必要があります。dev 中にブランドの public ディレクトリを追加・削除した場合は、dev server の再起動が必要です。
+1. ブランド自身の `brands/<brand>/public`
+2. `extends` 先ブランドの `public`
+3. プロジェクト自身の public ディレクトリ(vite config の `publicDir`、未設定なら Vite のデフォルト `<root>/public`)
+
+ブランドにあるファイルが優先され、ないファイルは下の層から使われます。たとえばプロジェクトに `public/a.png` と `public/b.png`、ブランド `client-a` に `public/b.png` と `c.png` がある場合、`client-a` の `a.png` はプロジェクトから、`b.png` と `c.png` はブランドから提供されます。共通ファイル(robots.txt、デフォルトの favicon)はプロジェクトの `public/` に置いたままにでき、ブランドは差し替えるファイルだけを置けば済みます。dev 中にどの層でファイルを追加・変更・削除しても再起動なしで反映され、ビルド時はマージ結果が `dist/` にコピーされます。
+
+ブランドが使う層を変えるには、プラグインオプションで全ブランド共通の `public`(と任意の `publicExclude`)を設定し、ブランドの `config.jsonc` で上書きします:
+
+```ts
+whiteLabel({
+  public: "merge", // 全ブランドのデフォルト
+  publicExclude: [], // public ディレクトリからの相対 glob。例: "a.png"、"legacy/**"
+});
+```
+
+```jsonc
+// brands/client-a/config.jsonc
+{
+  "extends": "base",
+  "public": "brand", // このブランドだけプラグインの public を上書き
+  "publicExclude": ["a.png"], // プラグインの publicExclude に追加
+}
+```
+
+| `public`  | 使う層                                 |
+| --------- | -------------------------------------- |
+| `merge`   | ブランド → `extends` 先 → プロジェクト |
+| `brand`   | ブランド → `extends` 先                |
+| `replace` | ブランド自身の `public` のみ           |
+
+マージで入ってくるがブランドでは提供したくないファイルは、ブランド側で削除できないため `publicExclude` に指定します。ブランドの `public` と `publicExclude` は、そのブランドを継承するブランドには引き継がれず、`virtual:white-label` の `config` にも含まれません。vite config で `publicDir: false` にすると、プロジェクトの層だけがなくなります。合成ディレクトリの場所は `publicRuntimeDir` で設定します(デフォルト `./.runtime/public`。Vite が提供するのはその中の `public` サブディレクトリなので、所有権マーカーが `dist/` にコピーされることはありません)。
 
 ### Tailwind のブランド対応
 
@@ -511,7 +544,7 @@ export default defineNuxtConfig({
 - **ブランドの切り替え。** `VITE_BRAND` は `.env` に書きます。Nuxt は `.env` を `process.env` に読み込み、これは `.env.development` より優先されます。また Nuxt が再起動するのは `.env` が変わったときだけです。上の script の `--env-file .env` で `switch` が `.env` に書き込むため、Nuxt が再起動して新しいブランドに切り替わります。
 - **ビルド。** `vite-brand build` は通常の Vite ビルドを実行するため、Nuxt では使えません。ブランドごとに `VITE_BRAND=client-a nuxt build` でビルドします。
 - **ページタイトル。** Nuxt には `index.html` がないため `%VITE_TITLE%` は効きません。`virtual:white-label` と `useHead({ title: brand.title })` を使ってください。
-- **ブランドの `public/`。** 配信されません:`public/` は Nuxt 自身が配信します。ブランドの画像はブランドの `assets/` に置き、`@brand-assets` から import してください。
+- **ブランドの `public/`。** 非対応です:`public/` は Nuxt 自身が配信します。`nuxt dev` では Vite 経由でマージ後のブランドファイルが配信されますが、`nuxt build` には含まれないため、dev で動くページが本番で壊れます。ブランドの画像はブランドの `assets/` に置き、`@brand-assets` から import してください。
 - **型チェック。** 上のエイリアスは runtime ディレクトリを指すため、`nuxt typecheck` が検査するのは現在のブランドだけです。Nuxt プロジェクトでは `create` は `tsconfig.brand-<name>.json` を生成しません。
 
 ## 仕組み
@@ -533,7 +566,7 @@ dev モードでは Vite の `server.watcher` がリンクを維持し、HMR を
 - `brands/` と `runtimeDir` は **同一のファイルシステムパーティション** 上に存在する必要があります(ハードリンクの制約)。パーティションをまたぐ場合は自動的にコピーへフォールバックしますが、そのモードではファイル内容の変更が自動的に同期されません。
 - ブランド継承は1階層のみです。`extends` 先のブランドがさらに `extends` を持っていても再帰的には解決されません。その場合プラグインは警告を出します。`vite-brand isolate <ブランド>` で中間のブランドを独立したブランドにできます。
 - 継承はファイル単位です:ブランドのファイルは `extends` 先ブランドの同じパスのファイルを丸ごと置き換え、内容はマージされません。JSON や CSS を上書きする場合は、必要な内容をすべて含めてください。
-- `runtimeDir`(デフォルト `.runtime/`)は生成物用のディレクトリです。`.gitignore` に追加してください。
+- `runtimeDir` と `publicRuntimeDir`(デフォルト `.runtime/brand`、`.runtime/public`)は生成物用のディレクトリです。`.runtime/` を `.gitignore` に追加してください。
 
 ## `defineBrandConfig` からの移行
 
