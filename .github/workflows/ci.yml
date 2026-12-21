@@ -62,6 +62,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
+      # 發佈前檢查 package.json 的 exports / types:ESM 與 CJS 兩條路徑各自拿到對的型別
+      - run: pnpm build
+      - run: pnpm lint:package
 
   # 端對端冒煙測試:用真的 Vite 與 CLI 把範例的每個品牌各打包一次
   examples:

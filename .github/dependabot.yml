@@ -1,6 +1,5 @@
 version: 2
 updates:
-  # 只追 GitHub Actions 的版本(npm 依賴維持手動升級,避免 PR 洪水)
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -12,3 +11,24 @@ updates:
           - "*"
     commit-message:
       prefix: ci
+
+  # 套件本身的依賴。執行期依賴只有 json5,其餘是開發工具;
+  # 每月合成兩個 PR(minor/patch 一個、major 一個),避免 PR 洪水
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    # 新版發佈滿 7 天才提,與 pnpm 的 minimumReleaseAge 同樣是供應鏈防護
+    cooldown:
+      default-days: 7
+    groups:
+      npm-minor:
+        update-types:
+          - minor
+          - patch
+      npm-major:
+        update-types:
+          - major
+    commit-message:
+      prefix: chore
+      include: scope
