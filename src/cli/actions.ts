@@ -22,6 +22,92 @@ export interface CliContext {
   envKey: string;
 }
 
+export interface BrandIssue {
+  brand: string;
+  level: "error" | "warning";
+  message: string;
+}
+
+/**
+ * 檢查所有品牌的設定,回傳問題清單(不丟錯,讓呼叫端一次列出全部)。
+ * 逐一讀取而不經過 listBrands:那裡任何一個品牌的 config 壞掉就整個丟錯。
+ */
+export const checkBrands = async (
+  ctx: CliContext,
+  activeBrand?: string,
+): Promise<BrandIssue[]> => {
+  if (!existsSync(ctx.brandsDir)) {
+    throw new Error(`Brands directory not found: ${ctx.brandsDir}`);
+  }
+  const issues: BrandIssue[] = [];
+  const add = (brand: string, level: BrandIssue["level"], message: string) =>
+    issues.push({ brand, level, message });
+
+  const entries = (await fs.readdir(ctx.brandsDir, { withFileTypes: true }))
+    .filter((e) => e.isDirectory())
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const names = new Set(
+    entries.filter((e) => isBrandName(e.name)).map((e) => e.name),
+  );
+
+  const configs = new Map<string, BrandConfig>();
+  for (const { name } of entries) {
+    if (!isBrandName(name)) {
+      // node_modules、.cache 這類目錄本來就不是品牌(monorepo 的共用品牌 package)
+      if (!name.startsWith(".") && name !== "node_modules") {
+        add(
+          name,
+          "warning",
+          "Not a valid brand name (lowercase letters, digits and - only), so it is ignored",
+        );
+      }
+      continue;
+    }
+    const dir = path.join(ctx.brandsDir, name);
+    if (
+      existsSync(path.join(dir, "config.jsonc")) &&
+      existsSync(path.join(dir, "config.json"))
+    ) {
+      add(
+        name,
+        "warning",
+        "Has both config.jsonc and config.json; config.json is ignored",
+      );
+    }
+    try {
+      configs.set(name, readBrandConfig(ctx.brandsDir, name));
+    } catch (err) {
+      add(name, "error", err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (const [name, config] of configs) {
+    const parent = config.extends;
+    if (!parent) continue;
+    if (parent === name) {
+      add(name, "error", "extends itself");
+    } else if (!names.has(parent)) {
+      add(name, "error", `extends "${parent}", which does not exist`);
+    } else if (configs.get(parent)?.extends) {
+      add(
+        name,
+        "warning",
+        `extends "${parent}", which itself extends "${configs.get(parent)!.extends}": inheritance is one level deep, so files from "${configs.get(parent)!.extends}" are not used`,
+      );
+    }
+  }
+
+  if (activeBrand !== undefined && !names.has(activeBrand)) {
+    add(
+      activeBrand,
+      "error",
+      `Is the active brand (${ctx.envKey} in ${path.basename(ctx.envFile)}) but does not exist`,
+    );
+  }
+
+  return issues;
+};
+
 export const listBrands = async (brandsDir: string) => {
   if (!existsSync(brandsDir)) return [];
   const entries = await fs.readdir(brandsDir, { withFileTypes: true });

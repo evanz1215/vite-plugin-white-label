@@ -107,6 +107,28 @@ pnpm dev                     # 以 client-a 品牌啟動
 
 以下範例用 `pnpm brand <指令>`;npm 使用者請改成 `npm run brand -- <指令>`。
 
+### `list` — 列出品牌
+
+```bash
+pnpm brand list          # ● 標出目前使用的品牌
+pnpm brand list --json   # [{ "name", "extends", "title", "active" }, ...]
+```
+
+`--json` 給腳本用,例如在 CI 產生每個品牌各一個 job 的建置矩陣。
+
+### `check` — 檢查所有品牌
+
+```bash
+pnpm brand check
+```
+
+讀取每個品牌,一次列出所有問題:
+
+- **錯誤**(exit code 1):`config.jsonc` 無法解析或不是物件、`title` / `extends` 不是字串、`extends` 指向不存在的品牌或自己、目前使用的品牌(env 檔的 `VITE_BRAND`)不存在。
+- **警告**(exit code 0):`extends` 的品牌本身又有 extends(只繼承一層)、品牌同時有 `config.jsonc` 與 `config.json`、目錄名稱不是合法的品牌名稱,所以會被 plugin 略過。
+
+建議在 CI 的 `build` 之前執行,品牌設定有錯時在建置開始前就停下來。
+
 ### `switch` — 切換品牌
 
 ```bash
@@ -163,6 +185,8 @@ pnpm brand isolate client-a
 ```bash
 pnpm brand build base client-a     # 空白分隔
 pnpm brand build base,client-a     # 逗號分隔亦可
+pnpm brand build --all             # 所有品牌
+pnpm brand build --all --mode staging  # Vite 的 mode:讀取 .env.staging
 ```
 
 每個品牌各自輸出完整站點到 `dist/<brand>/`,可直接部署為各客戶的站台根目錄。品牌間依序打包(shadow 目錄是全域單例),CLI 已處理。
@@ -195,6 +219,9 @@ vite preview --outDir dist/client-a
 | `--env-key`       | `VITE_BRAND`       | 品牌環境變數名                |
 | `--out-dir`, `-o` | `dist`             | `build` 的輸出根目錄          |
 | `--config`, `-c`  | 自動尋找           | `build` 用的 vite config 路徑 |
+| `--all`, `-a`     |                    | `build` 所有品牌              |
+| `--mode`, `-m`    | `production`       | `build` 用的 Vite mode        |
+| `--json`          |                    | `list` 輸出 JSON              |
 
 ## 選項(`whiteLabel()` 的參數)
 

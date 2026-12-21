@@ -1,12 +1,13 @@
 /**
  * CLI 解析與指令分派(可測試:錯誤用 throw,互動用 io 注入)。
- * switch / create / isolate / build,全用 node:util parseArgs + readline,零依賴。
+ * list / check / switch / create / isolate / build,全用 node:util parseArgs + readline,零依賴。
  */
 import path from "path";
 import { existsSync, readFileSync } from "fs";
 import { parseArgs, parseEnv, styleText } from "node:util";
 import readline from "node:readline";
 import {
+  checkBrands,
   createBrand,
   isolateBrand,
   listBrands,
@@ -25,13 +26,18 @@ export interface RunIO {
 const HELP = `vite-brand <command>
 
 Commands:
+  list               List the brands, what each extends and which one is active.
+                     --json prints them as JSON
+  check              Check every brand's config: config.jsonc syntax, extends targets,
+                     brand names and the active brand. Exits with 1 on an error
   switch [brand]     Switch the active brand (rewrites the brand variable in the env file)
   create [brand]     Create a brand. --from/-f <source>; --isolate/-i copies everything
                      instead of inheriting; --title/-t <title> sets the page title
                      (default: the brand name). Also writes tsconfig.brand-<brand>.json
                      when the tsconfig paths point at a brand directory
   isolate [brand]    Turn an inheriting brand into a standalone one
-  build <brands..>   Build each brand in turn into <out-dir>/<brand>/
+  build <brands..>   Build each brand in turn into <out-dir>/<brand>/.
+                     --all builds every brand; --mode <mode> sets Vite's mode
 
 Options:
   --dir            Brands directory (default: ./brands)
@@ -134,6 +140,9 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       title: { type: "string", short: "t" },
       "out-dir": { type: "string", short: "o", default: "dist" },
       config: { type: "string", short: "c" },
+      all: { type: "boolean", short: "a", default: false },
+      mode: { type: "string", short: "m" },
+      json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -162,6 +171,62 @@ export const run = async (argv: string[], io: RunIO = {}) => {
 
   try {
     switch (command) {
+      case "list": {
+        const brands = await listBrands(ctx.brandsDir);
+        const active = readEnv(ctx.envFile, ctx.envKey);
+        const rows = brands.map((t) => ({
+          name: t.name,
+          extends: t.config.extends ?? null,
+          title: t.config.title ?? null,
+          active: t.name === active,
+        }));
+        if (values.json) {
+          output.write(`${JSON.stringify(rows, null, 2)}\n`);
+          break;
+        }
+        if (rows.length === 0) {
+          output.write(`No brands found in ${ctx.brandsDir}\n`);
+          break;
+        }
+        const width = Math.max(...rows.map((r) => r.name.length));
+        for (const r of rows) {
+          const mark = r.active ? green("●") : " ";
+          const parent = r.extends ? `extends ${r.extends}` : "";
+          output.write(
+            `${mark} ${r.name.padEnd(width)}  ${parent}`.trimEnd() + "\n",
+          );
+        }
+        if (active !== undefined && !rows.some((r) => r.active)) {
+          output.write(
+            `${yellow("!")} The active brand ${active} (${ctx.envKey}) does not exist\n`,
+          );
+        }
+        break;
+      }
+
+      case "check": {
+        const active = readEnv(ctx.envFile, ctx.envKey);
+        const issues = await checkBrands(ctx, active);
+        for (const issue of issues) {
+          const tag =
+            issue.level === "error" ? styleText("red", "✖") : yellow("!");
+          output.write(`${tag} ${issue.brand}: ${issue.message}\n`);
+        }
+        const errors = issues.filter((i) => i.level === "error").length;
+        const warnings = issues.length - errors;
+        if (errors > 0) {
+          throw new Error(
+            `Found ${errors} error(s) and ${warnings} warning(s)`,
+          );
+        }
+        output.write(
+          warnings > 0
+            ? `\n${green("✔")} No errors (${warnings} warning(s))\n`
+            : `${green("✔")} All brands are valid\n`,
+        );
+        break;
+      }
+
       case "switch": {
         const brands = await requireBrands();
         const current = readEnv(ctx.envFile, ctx.envKey);
@@ -296,9 +361,15 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       }
 
       case "build": {
-        const brands = args.flatMap((t) => t.split(","));
+        const named = args.flatMap((t) => t.split(",")).filter(Boolean);
+        if (values.all && named.length > 0) {
+          throw new Error("build takes either brand names or --all, not both");
+        }
+        const brands = values.all
+          ? (await requireBrands()).map((t) => t.name)
+          : named;
         if (brands.length === 0) {
-          throw new Error("build needs at least one brand");
+          throw new Error("build needs at least one brand, or --all");
         }
         await buildBrands({
           brandsDir: ctx.brandsDir,
@@ -306,6 +377,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           outDir: values["out-dir"],
           envKey: ctx.envKey,
           configFile: values.config,
+          mode: values.mode,
         });
         break;
       }

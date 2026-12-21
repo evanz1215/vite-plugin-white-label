@@ -99,7 +99,21 @@ export const readBrandConfig = (
   for (const file of ["config.jsonc", "config.json"]) {
     const p = path.join(brandsDir, brand, file);
     if (existsSync(p)) {
-      const config: BrandConfig = json5.parse(readFileSync(p, "utf8"));
+      let config: BrandConfig;
+      try {
+        config = json5.parse(readFileSync(p, "utf8"));
+      } catch (err) {
+        throw new Error(
+          `Invalid ${file} in brand ${brand}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      if (
+        typeof config !== "object" ||
+        config === null ||
+        Array.isArray(config)
+      ) {
+        throw new Error(`${file} in brand ${brand} must hold an object`);
+      }
       if (config.extends !== undefined) {
         if (typeof config.extends !== "string") {
           throw new Error(`extends in brand ${brand} must be a string`);

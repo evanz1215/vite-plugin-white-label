@@ -107,6 +107,28 @@ pnpm dev                     # starts with the client-a brand
 
 Examples below use `pnpm brand <command>`; npm users should use `npm run brand -- <command>`.
 
+### `list` — list brands
+
+```bash
+pnpm brand list          # ● marks the active brand
+pnpm brand list --json   # [{ "name", "extends", "title", "active" }, ...]
+```
+
+`--json` is meant for scripts, for example to build a CI matrix with one job per brand.
+
+### `check` — validate every brand
+
+```bash
+pnpm brand check
+```
+
+Reads every brand and reports all problems at once:
+
+- **Errors** (exit code 1): `config.jsonc` that does not parse or is not an object, a non-string `title` or `extends`, `extends` pointing at a missing brand or at the brand itself, and an active brand (`VITE_BRAND` in the env file) that does not exist.
+- **Warnings** (exit code 0): an `extends` brand that itself extends another (inheritance is one level deep), a brand with both `config.jsonc` and `config.json`, and a directory whose name is not a valid brand name, so the plugin ignores it.
+
+Run it in CI before `build` to stop on a broken brand before any build starts.
+
 ### `switch` — switch brand
 
 ```bash
@@ -163,6 +185,8 @@ Physically copies in the files from the `extends` brand that weren't already ove
 ```bash
 pnpm brand build base client-a     # space-separated
 pnpm brand build base,client-a     # comma-separated also works
+pnpm brand build --all             # every brand
+pnpm brand build --all --mode staging  # Vite's mode: reads .env.staging
 ```
 
 Each brand outputs a complete site to `dist/<brand>/`, ready to deploy as-is as each client's site root. Brands are built sequentially (the shadow directory is a global singleton) — the CLI handles this for you.
@@ -195,6 +219,9 @@ vite preview --outDir dist/client-a
 | `--env-key`       | `VITE_BRAND`       | env variable name holding the brand |
 | `--out-dir`, `-o` | `dist`             | output root for `build`             |
 | `--config`, `-c`  | auto-detected      | vite config path used by `build`    |
+| `--all`, `-a`     |                    | `build` every brand                 |
+| `--mode`, `-m`    | `production`       | Vite mode used by `build`           |
+| `--json`          |                    | `list` prints JSON                  |
 
 ## Options (`whiteLabel()` argument)
 
