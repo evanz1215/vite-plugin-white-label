@@ -3,7 +3,7 @@ import fs from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
 import type { ResolvedBrandOptions } from "../types";
-import { normalizePath, PARALLEL_ENV, readBrandConfig } from "../options";
+import { normalizePath, PARALLEL_ENV, readBrandChain } from "../options";
 
 const TW_CONFIG = "tailwind.config.ts";
 const EMPTY_PRESET = `export default {};
@@ -16,19 +16,19 @@ const EMPTY_PRESET = `export default {};
  *
  * 來源刻意直接讀 brands/ 而非 shadow 出來的 runtimeDir:runtimeDir 由 shadow
  * 的事件佇列非同步重建,從那裡讀就得跟它競速 —— 品牌設定剛被刪除時很容易複製到
- * 還沒斷鏈的舊內容。自己解析一層繼承只是多讀一個 config.jsonc,卻讓這個 plugin
+ * 還沒斷鏈的舊內容。自己解析繼承鏈只是多讀幾個 config.jsonc,卻讓這個 plugin
  * 完全不依賴 shadow 的時序。
  */
 export const tailwindPlugin = (
   getCtx: () => ResolvedBrandOptions,
   shadowReady: () => Promise<void>,
 ): Plugin => {
-  /** 依「當前品牌 → extends」的優先序找出品牌設定檔,都沒有則回傳 null */
+  /** 依繼承鏈由近到遠的優先序找出品牌設定檔,都沒有則回傳 null */
   const resolveSource = (ctx: ResolvedBrandOptions): string | null => {
-    const config = readBrandConfig(ctx.brandsDir, ctx.brand);
-    for (const brand of [ctx.brand, config.extends]) {
-      if (!brand) continue;
-      const p = path.join(ctx.brandsDir, brand, TW_CONFIG);
+    // 不丟錯:鏈有問題時 shadow plugin 已經在啟動時報過了
+    const chain = readBrandChain(ctx.brandsDir, ctx.brand, undefined, false);
+    for (const { name } of chain) {
+      const p = path.join(ctx.brandsDir, name, TW_CONFIG);
       if (existsSync(p)) return p;
     }
     return null;

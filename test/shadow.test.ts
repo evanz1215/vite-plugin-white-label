@@ -69,25 +69,17 @@ describe("createShadow", () => {
     );
   });
 
-  it("extends 品牌本身也有 extends → 警告只繼承一層,仍照常建立", async () => {
+  it("extends 繞回自己 → 丟出列出整條路徑的錯誤,且不動 runtime 目錄", async () => {
     const { root, ctx } = await setup();
     await fs.writeFile(
       path.join(root, "brands/base/config.jsonc"),
       `{ "extends": "client" }`,
     );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    try {
-      await createShadow(ctx, { extends: "base" });
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('"base" itself extends "client"'),
-      );
-      expect(existsSync(path.join(ctx.runtimeDir, "views/Home.vue"))).toBe(
-        true,
-      );
-    } finally {
-      warn.mockRestore();
-    }
+    await expect(createShadow(ctx, { extends: "base" })).rejects.toThrow(
+      'Brand "client" has a circular extends: client → base → client',
+    );
+    expect(existsSync(ctx.runtimeRoot)).toBe(false);
   });
 
   it("無 extends 時只鋪當前品牌", async () => {

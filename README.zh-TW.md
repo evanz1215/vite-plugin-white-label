@@ -5,7 +5,7 @@
 Vite 白牌(white-label / multi-brand)系統,框架無關(Vue / React 皆可)。以 **hard link 合成的 shadow 目錄** 實現:
 
 - 🏷️ **品牌切換** — 一個環境變數決定當前品牌,業務程式碼零改動
-- 🧬 **品牌繼承(`extends`)** — 客戶品牌只放差異檔,其餘自動沿用基底品牌
+- 🧬 **品牌繼承(`extends`)** — 客戶品牌只放差異檔,其餘自動沿用基底品牌。繼承可以有好幾層(`premium` → `client-a` → `base`)
 - ⚡ **即時 HMR** — 編輯 `brands/` 檔案即時熱更新,自動處理編輯器原子寫入造成的斷鏈
 - 📦 **多品牌批次打包** — 一個指令把每個品牌各自輸出成可獨立部署的完整站點
 - 🔧 **CLI 管理工具** — 互動式切換、建立、獨立化品牌
@@ -111,7 +111,7 @@ pnpm dev                     # 以 client-a 品牌啟動
 
 ```bash
 pnpm brand list          # ● 標出目前使用的品牌
-pnpm brand list --json   # [{ "name", "extends", "title", "active" }, ...]
+pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active" }, ...]
 ```
 
 `--json` 給腳本用,例如在 CI 產生每個品牌各一個 job 的建置矩陣。
@@ -124,8 +124,8 @@ pnpm brand check
 
 讀取每個品牌,一次列出所有問題:
 
-- **錯誤**(exit code 1):`config.jsonc` 無法解析或不是物件、`title` / `extends` 不是字串、`extends` 指向不存在的品牌或自己、目前使用的品牌(env 檔的 `VITE_BRAND`)不存在。
-- **警告**(exit code 0):`extends` 的品牌本身又有 extends(只繼承一層)、品牌同時有 `config.jsonc` 與 `config.json`、目錄名稱不是合法的品牌名稱,所以會被 plugin 略過。
+- **錯誤**(exit code 1):`config.jsonc` 無法解析或不是物件、`title` / `extends` 不是字串、`extends` 指向不存在的品牌或自己、`extends` 繞回原處(`a` → `b` → `a`)或超過 10 層、目前使用的品牌(env 檔的 `VITE_BRAND`)不存在。
+- **警告**(exit code 0):品牌同時有 `config.jsonc` 與 `config.json`、目錄名稱不是合法的品牌名稱,所以會被 plugin 略過。
 
 建議在 CI 的 `build` 之前執行,品牌設定有錯時在建置開始前就停下來。
 
@@ -169,7 +169,7 @@ pnpm brand create client-b -f base -t "Client B"  # 設定 config.jsonc 的頁�
 
 繼承模式(預設)建立的是「薄品牌」——只有一個 `config.jsonc` 標記 `extends`,之後把要覆蓋的檔案放進去即可。
 
-繼承只有一層,所以來源品牌自己也有 `extends` 時(例如 `-f client-a`,而 `client-a` 繼承 `base`),`create` 會改為複製來源品牌自己的檔案,並把 `extends` 設成來源的上層(`base`)。新品牌一開始和來源相同,但之後對來源的修改不會再帶過來;遇到這種情況 CLI 會提示。
+來源品牌自己也可以有 `extends`(例如 `-f client-a`,而 `client-a` 繼承 `base`):新品牌繼承 `client-a`,`client-a` 再繼承 `base`,兩者的檔案新品牌都拿得到。
 
 **各品牌的型別檢查**:`tsc` / `vue-tsc` 不經過 Vite,看不到 shadow 目錄的組合結果。如果專案 tsconfig 的 `paths` 把 `@brand` 系列 alias 直接指向某個品牌目錄(例如 `"@brand-components/*": ["./brands/base/components/*"]`),型別檢查就永遠只看那個品牌。這種情況下 `create` 會一併產生 `tsconfig.brand-<name>.json`,以 `paths` 的多重 fallback 重現 `extends`:
 
@@ -180,7 +180,8 @@ pnpm brand create client-b -f base -t "Client B"  # 設定 config.jsonc 的頁�
     "paths": {
       "@brand-components/*": [
         "./brands/client-b/components/*", // 品牌自己的覆蓋檔優先
-        "./brands/base/components/*", // 沒有才退回來源品牌
+        "./brands/base/components/*", // 沒有才退回來源品牌,
+        // 接著是來源所繼承的每個品牌
       ],
     },
   },
@@ -198,7 +199,7 @@ pnpm brand isolate           # 互動選單(只列出有 extends 的品牌)
 pnpm brand isolate client-a
 ```
 
-把 `extends` 品牌中未被覆蓋的檔案(包含 `public/`)實體複製進來,並移除 `extends` 設定,讓品牌完全自包含。品牌的 `config.jsonc` 設了 `"public": "replace"` 時,本來就用不到 `extends` 品牌的 `public/`,不會複製。CLI 讀不到 vite config,所以在那裡設定的全專案 `public: "replace"` 不會被考慮。
+把它繼承的每個品牌中未被覆蓋的檔案(包含 `public/`)實體複製進來,越近的品牌越優先。繼承來的 `config.jsonc` 值(標題、你自己的欄位)會寫進它自己的 `config.jsonc`,然後移除 `extends` 設定,讓品牌完全自包含。品牌的 `config.jsonc` 設了 `"public": "replace"` 時,本來就用不到繼承來的 `public/`,不會複製。CLI 讀不到 vite config,所以在那裡設定的全專案 `public: "replace"` 不會被考慮。
 
 ### `build` — 多品牌批次打包
 
@@ -329,6 +330,20 @@ index.html 用法:
 
 Vite 原生的佔位符語法 `%VITE_TITLE%` 也會以同樣方式取代。品牌沒有設定 `title` 時,沿用 `extends` 品牌的標題。
 
+#### 多層 `extends`
+
+`extends` 指向的品牌可以再繼承另一個品牌:
+
+```
+brands/base/      config.jsonc  { "title": "Shop" }
+brands/client-a/  config.jsonc  { "extends": "base" }
+brands/premium/   config.jsonc  { "extends": "client-a" }
+```
+
+這樣 `premium` 會依序由 `premium`、`client-a`、`base` 組成:每個檔案取最近一個有它的品牌。其他會繼承的東西也照同樣的順序:`public/` 的檔案、`title`、`virtual:white-label` 裡的值、Tailwind v3 的 preset。熱更新也跟著整條鏈走,所以修改 `base` 的檔案會更新 `premium`,除非有更近的品牌覆蓋了那個檔案。
+
+一條鏈最多 10 層,而且不能繞回已經在鏈上的品牌;遇到時 plugin 會停下來並在錯誤訊息列出整條鏈,`vite-brand check` 也會回報。
+
 ### 在程式碼裡讀取品牌(`virtual:white-label`)
 
 import `virtual:white-label` 就能讀到 plugin 目前使用的品牌,以及合併後的 `config.jsonc`:
@@ -338,12 +353,13 @@ import brand from "virtual:white-label";
 
 brand.name; // "client-a"
 brand.extends; // "base",沒有繼承時是 null
-brand.title; // 標題,自己沒設定時沿用 extends 品牌的,都沒有時是 null
+brand.chain; // ["client-a", "base"]:品牌自己,接著是它繼承的每個品牌,由近到遠
+brand.title; // 標題,自己沒設定時沿用最近一個有設定的品牌,都沒有時是 null
 brand.config; // config.jsonc 與 extends 品牌的 config.jsonc 合併後的結果
 ```
 
 - `brand.name` 一定是 plugin 實際採用的品牌,品牌來自 `defaultBrand` 或自訂的 `envKey` 時也一樣。這兩種情況下 `import.meta.env.VITE_BRAND` 會是 `undefined`。
-- `brand.config` 包含 `config.jsonc` 的所有欄位,品牌專屬的值(客服電話、功能開關等)可以放在這裡。extends 品牌的欄位在下,品牌自己的欄位會蓋過去。合併是淺層的:巢狀物件會整個被取代,和品牌檔案取代繼承檔案的方式相同。`extends` 本身不會出現在 `config` 裡。
+- `brand.config` 包含 `config.jsonc` 的所有欄位,品牌專屬的值(客服電話、功能開關等)可以放在這裡。它繼承的品牌的欄位在下(越遠的越下面),品牌自己的欄位會蓋過去。合併是淺層的:巢狀物件會整個被取代,和品牌檔案取代繼承檔案的方式相同。`extends` 本身不會出現在 `config` 裡。
 - 這些值會被打包進前端程式碼,任何人都看得到。不要在 `config.jsonc` 放任何密鑰。
 - dev server 上修改 `config.jsonc` 會以新的值重新整理頁面。建置後這個模組只是幾個常數。
 
@@ -370,10 +386,10 @@ declare module "virtual:white-label" {
 
 ### public 目錄
 
-`public/` 和其他品牌檔案一樣逐檔合併。Vite 的 `publicDir` 會指向合成目錄 `.runtime/<brand>/public`,由三層組成,優先順序由高到低:
+`public/` 和其他品牌檔案一樣逐檔合併。Vite 的 `publicDir` 會指向合成目錄 `.runtime/<brand>/public`,由下列幾層組成,優先順序由高到低:
 
 1. 品牌自己的 `brands/<brand>/public`
-2. `extends` 品牌的 `public`
+2. 它繼承的每個品牌的 `public`,由近到遠
 3. 專案自己的 public 目錄(vite config 的 `publicDir`,未設定則為 Vite 預設的 `<root>/public`)
 
 品牌有的檔案優先,沒有的就往下一層找。例如專案有 `public/a.png`、`public/b.png`,品牌 `client-a` 有 `public/b.png`、`c.png`,則 `client-a` 的 `a.png` 來自專案,`b.png`、`c.png` 來自品牌。共用的檔案(robots.txt、預設 favicon)可以留在專案的 `public/`,品牌只需要放要換掉的檔案。dev 期間在任何一層新增、修改、刪除檔案都會立即生效,不必重啟;建置時則把合併結果複製進 `dist/`。
@@ -396,11 +412,11 @@ whiteLabel({
 }
 ```
 
-| `public`  | 使用的來源                   |
-| --------- | ---------------------------- |
-| `merge`   | 品牌 → `extends` 品牌 → 專案 |
-| `brand`   | 品牌 → `extends` 品牌        |
-| `replace` | 只有品牌自己的 `public`      |
+| `public`  | 使用的來源               |
+| --------- | ------------------------ |
+| `merge`   | 品牌 → 繼承的品牌 → 專案 |
+| `brand`   | 品牌 → 繼承的品牌        |
+| `replace` | 只有品牌自己的 `public`  |
 
 會被合併進來、但品牌不想提供的檔案,品牌沒辦法刪掉,請改列在 `publicExclude`。品牌的 `public` 與 `publicExclude` 不會被繼承它的品牌沿用,也不會出現在 `virtual:white-label` 的 `config` 裡。vite config 設成 `publicDir: false` 只會拿掉專案這一層。合成目錄和品牌檔案放在一起,位於 `<runtimeDir>/<brand>/public`;所有權標記檔在它的上一層,因此不會被複製進 `dist/`。
 
@@ -446,7 +462,7 @@ whiteLabel({ tailwind: true });
 // 或自訂輸出位置:{ tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
-plugin 會在 shadow 建好後,把當前品牌的 `tailwind.config.ts` 複製到 `presetPath`;品牌沒有時改用 `extends` 品牌的,兩者都沒有則寫入空 preset。根目錄的 `tailwind.config.ts` 引用它即可:
+plugin 會在 shadow 建好後,把當前品牌的 `tailwind.config.ts` 複製到 `presetPath`;品牌沒有時改用它繼承的品牌中最近一個有的,都沒有則寫入空 preset。根目錄的 `tailwind.config.ts` 引用它即可:
 
 ```ts
 import brandPreset from "./.brand-env/tailwind.preset";
@@ -603,7 +619,8 @@ dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛�
 ## 限制
 
 - `brands/` 與 `runtimeDir` 必須位於**同一磁碟分割區**(hard link 限制);跨分割區時自動 fallback 為 copy,但該模式下內容修改不會自動同步。
-- 品牌繼承只有一層:`extends` 指向的品牌自己的 `extends` 不會被遞迴解析。遇到這種設定時 plugin 會發出警告;可用 `vite-brand isolate <品牌>` 把中間那個品牌獨立成完整品牌。
+- `extends` 最多 10 層。
+- 產生的 `tsconfig.brand-<名稱>.json` 列的是新品牌建立當下所繼承的品牌。之後鏈上更上層的品牌改了 `extends`,請手動更新該檔的 `paths`。
 - 繼承以檔案為單位:品牌的檔案會整份取代 `extends` 品牌同路徑的檔案,檔案內容不會合併;覆蓋 JSON 或 CSS 檔時,需要的內容都得自己帶齊。
 - `runtimeDir`(預設 `.runtime`)是產物目錄,每個品牌一個子目錄,請把 `.runtime/` 加進 `.gitignore`。品牌被刪掉後,它的目錄會在 plugin 下次啟動時清掉。
 

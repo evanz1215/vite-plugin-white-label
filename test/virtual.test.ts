@@ -43,6 +43,7 @@ describe("resolveBrandConfig", () => {
 
     expect(resolveBrandConfig(brandsDir, "client-a")).toEqual({
       extends: "base",
+      chain: ["client-a", "base"],
       config: {
         title: "Base",
         supportPhone: "0800-000-000",
@@ -51,11 +52,13 @@ describe("resolveBrandConfig", () => {
     });
     expect(resolveBrandConfig(brandsDir, "solo")).toEqual({
       extends: undefined,
+      chain: ["solo"],
       config: { theme: "dark" },
     });
     // 沒有 config.jsonc 的品牌
     expect(resolveBrandConfig(brandsDir, "nope")).toEqual({
       extends: undefined,
+      chain: ["nope"],
       config: {},
     });
   });
@@ -80,6 +83,7 @@ describe("virtual:white-label", () => {
       expect(brand).toEqual({
         name: "client-a",
         extends: "base",
+        chain: ["client-a", "base"],
         title: "Base",
         config: {
           title: "Base",

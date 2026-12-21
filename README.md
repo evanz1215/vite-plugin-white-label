@@ -5,7 +5,7 @@ English | [繁體中文](./README.zh-TW.md) | [日本語](./README.ja.md)
 A framework-agnostic (Vue / React) white-label / multi-brand system for Vite, built on a **shadow directory composed with hard links**:
 
 - 🏷️ **Brand switching** — one environment variable decides the active brand, zero changes to business code
-- 🧬 **Brand inheritance (`extends`)** — a client brand only needs to ship the files that differ; everything else falls back to the base brand
+- 🧬 **Brand inheritance (`extends`)** — a client brand only needs to ship the files that differ; everything else falls back to the base brand. Inheritance can be several levels deep (`premium` → `client-a` → `base`)
 - ⚡ **Instant HMR** — editing files under `brands/` hot-reloads immediately, with automatic relinking when editors break hard links via atomic writes
 - 📦 **Batch multi-brand build** — one command outputs every brand as its own fully deployable site
 - 🔧 **CLI management tool** — interactive switching, creation, and isolation of brands
@@ -111,7 +111,7 @@ Examples below use `pnpm brand <command>`; npm users should use `npm run brand -
 
 ```bash
 pnpm brand list          # ● marks the active brand
-pnpm brand list --json   # [{ "name", "extends", "title", "active" }, ...]
+pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active" }, ...]
 ```
 
 `--json` is meant for scripts, for example to build a CI matrix with one job per brand.
@@ -124,8 +124,8 @@ pnpm brand check
 
 Reads every brand and reports all problems at once:
 
-- **Errors** (exit code 1): `config.jsonc` that does not parse or is not an object, a non-string `title` or `extends`, `extends` pointing at a missing brand or at the brand itself, and an active brand (`VITE_BRAND` in the env file) that does not exist.
-- **Warnings** (exit code 0): an `extends` brand that itself extends another (inheritance is one level deep), a brand with both `config.jsonc` and `config.json`, and a directory whose name is not a valid brand name, so the plugin ignores it.
+- **Errors** (exit code 1): `config.jsonc` that does not parse or is not an object, a non-string `title` or `extends`, `extends` pointing at a missing brand or at the brand itself, `extends` that loops back (`a` → `b` → `a`) or is more than 10 levels deep, and an active brand (`VITE_BRAND` in the env file) that does not exist.
+- **Warnings** (exit code 0): a brand with both `config.jsonc` and `config.json`, and a directory whose name is not a valid brand name, so the plugin ignores it.
 
 Run it in CI before `build` to stop on a broken brand before any build starts.
 
@@ -169,7 +169,7 @@ pnpm brand create client-b -f base -t "Client B"  # page title for config.jsonc 
 
 Inheritance mode (default) creates a "thin brand" — just a `config.jsonc` marking `extends`; add whichever files you need to override afterward.
 
-Inheritance is only one level deep, so when the source brand has an `extends` of its own (`-f client-a` where `client-a` extends `base`), `create` copies the source brand's own files and sets `extends` to the source's parent (`base`) instead. The new brand starts out the same as the source, but later edits to the source no longer carry over; the CLI says so when this happens.
+The source brand can have an `extends` of its own (`-f client-a` where `client-a` extends `base`): the new brand extends `client-a`, which extends `base`, and gets the files of both.
 
 **Per-brand type checking**: `tsc` / `vue-tsc` do not go through Vite, so they cannot see the composed shadow directory. If your tsconfig `paths` point the `@brand` aliases straight at one brand's directory (e.g. `"@brand-components/*": ["./brands/base/components/*"]`), type checking only ever sees that brand. In that case `create` also generates `tsconfig.brand-<name>.json`, which reproduces `extends` with `paths` fallbacks:
 
@@ -180,7 +180,8 @@ Inheritance is only one level deep, so when the source brand has an `extends` of
     "paths": {
       "@brand-components/*": [
         "./brands/client-b/components/*", // the brand's own overrides win
-        "./brands/base/components/*", // otherwise fall back to the source brand
+        "./brands/base/components/*", // otherwise fall back to the source brand,
+        // then to each brand the source inherits from
       ],
     },
   },
@@ -198,7 +199,7 @@ pnpm brand isolate           # interactive menu (lists only brands with extends)
 pnpm brand isolate client-a
 ```
 
-Physically copies in the files from the `extends` brand that weren't already overridden, `public/` included, then removes the `extends` setting, making the brand fully self-contained. When the brand's `config.jsonc` sets `"public": "replace"`, the `extends` brand's `public/` was never used and is not copied. The CLI cannot read your vite config, so a project-wide `public: "replace"` set there is not taken into account.
+Physically copies in the files that weren't already overridden from every brand it inherits from, nearest brand first, `public/` included. The `config.jsonc` values it inherited (the title, your own keys) are written into its own `config.jsonc`, and the `extends` setting is removed, making the brand fully self-contained. When the brand's `config.jsonc` sets `"public": "replace"`, the inherited `public/` directories were never used and are not copied. The CLI cannot read your vite config, so a project-wide `public: "replace"` set there is not taken into account.
 
 ### `build` — batch multi-brand build
 
@@ -329,6 +330,20 @@ Usage in index.html:
 
 Vite's own placeholder syntax `%VITE_TITLE%` is replaced the same way. A brand without a `title` uses the title of its `extends` brand.
 
+#### Several levels of `extends`
+
+The brand named in `extends` can extend another brand in turn:
+
+```
+brands/base/      config.jsonc  { "title": "Shop" }
+brands/client-a/  config.jsonc  { "extends": "base" }
+brands/premium/   config.jsonc  { "extends": "client-a" }
+```
+
+`premium` is then built from `premium`, `client-a` and `base`, in that order: for each file, the nearest brand that has it wins. The same order applies to everything else that is inherited: `public/` files, the `title`, the values in `virtual:white-label`, and the Tailwind v3 preset. Hot updates follow the whole chain, so editing a file in `base` updates `premium` unless a nearer brand overrides that file.
+
+A chain can be at most 10 levels deep and must not loop back to a brand already in it; the plugin stops with an error that lists the chain, and `vite-brand check` reports the same.
+
 ### Reading the brand in code (`virtual:white-label`)
 
 Import `virtual:white-label` to read the brand the plugin is using and its merged `config.jsonc`:
@@ -338,12 +353,13 @@ import brand from "virtual:white-label";
 
 brand.name; // "client-a"
 brand.extends; // "base", or null
-brand.title; // the title, inherited from the extended brand when unset, or null
+brand.chain; // ["client-a", "base"]: the brand, then every brand it inherits from, nearest first
+brand.title; // the title, inherited from the nearest brand that sets one when unset, or null
 brand.config; // config.jsonc merged with the extended brand's config.jsonc
 ```
 
 - `brand.name` is always the brand the plugin resolved, also when it came from `defaultBrand` or from a custom `envKey`. `import.meta.env.VITE_BRAND` is `undefined` in those cases.
-- `brand.config` holds every key of `config.jsonc`, so a brand can keep its own values there (a support phone number, feature flags, ...). The extended brand's keys come first and the brand's own keys replace them. The merge is shallow: a nested object is replaced whole, the same way a brand file replaces the inherited file. `extends` itself is not part of `config`.
+- `brand.config` holds every key of `config.jsonc`, so a brand can keep its own values there (a support phone number, feature flags, ...). The keys of the brands it inherits from come first, the farthest brand first, and the brand's own keys replace them. The merge is shallow: a nested object is replaced whole, the same way a brand file replaces the inherited file. `extends` itself is not part of `config`.
 - The values are bundled into the client code, so anyone can read them. Never put secrets in `config.jsonc`.
 - On the dev server, editing a `config.jsonc` reloads the page with the new values. In a build the module is a few constants.
 
@@ -370,10 +386,10 @@ declare module "virtual:white-label" {
 
 ### public directory
 
-Like the other brand files, `public/` is merged file by file. Vite's `publicDir` points at a composed directory, `.runtime/<brand>/public`, built from three layers, highest priority first:
+Like the other brand files, `public/` is merged file by file. Vite's `publicDir` points at a composed directory, `.runtime/<brand>/public`, built from these layers, highest priority first:
 
 1. the brand's `brands/<brand>/public`
-2. the `extends` brand's `public`
+2. the `public` of each brand it inherits from, nearest first
 3. the project's own public directory (your vite config's `publicDir`, or Vite's default `<root>/public`)
 
 A file the brand has wins; a file it lacks comes from the next layer down. For example, with `public/a.png` and `public/b.png` in the project and `brands/client-a/public/b.png` and `c.png` in the brand, `client-a` serves `a.png` from the project and `b.png` and `c.png` from the brand. Shared files (robots.txt, the default favicon) can stay in the project's `public/`; a brand only adds the files it changes. Adding, editing or deleting files in any layer during dev takes effect without a restart, and a build copies the merged result into `dist/`.
@@ -396,11 +412,11 @@ whiteLabel({
 }
 ```
 
-| `public`  | Layers used                       |
-| --------- | --------------------------------- |
-| `merge`   | brand → `extends` brand → project |
-| `brand`   | brand → `extends` brand           |
-| `replace` | the brand's own `public` only     |
+| `public`  | Layers used                        |
+| --------- | ---------------------------------- |
+| `merge`   | brand → inherited brands → project |
+| `brand`   | brand → inherited brands           |
+| `replace` | the brand's own `public` only      |
 
 A file that would be merged in but that the brand must not serve cannot be deleted by the brand; list it in `publicExclude` instead. A brand's `public` and `publicExclude` are not inherited by the brands that extend it, and they are not part of `config` in `virtual:white-label`. Setting `publicDir: false` in your vite config removes only the project layer. The composed directory sits next to the brand's files, in `<runtimeDir>/<brand>/public`; the ownership marker is one level up, so it is never copied into `dist/`.
 
@@ -446,7 +462,7 @@ whiteLabel({ tailwind: true });
 // or customize the output path: { tailwind: { presetPath: "./.brand-env/tailwind.preset.ts" } }
 ```
 
-Once the shadow is built, the plugin copies the active brand's `tailwind.config.ts` to `presetPath`. A brand without one gets its `extends` brand's file, and an empty preset is written when neither has one. Reference it from the root `tailwind.config.ts`:
+Once the shadow is built, the plugin copies the active brand's `tailwind.config.ts` to `presetPath`. A brand without one gets the file of the nearest brand it inherits from that has one, and an empty preset is written when none has one. Reference it from the root `tailwind.config.ts`:
 
 ```ts
 import brandPreset from "./.brand-env/tailwind.preset";
@@ -603,7 +619,8 @@ In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the mod
 ## Limitations
 
 - `brands/` and `runtimeDir` must be on the **same filesystem partition** (a hard-link constraint); across partitions it automatically falls back to copying, but in that mode content changes are not automatically synced.
-- Brand inheritance is only one level deep: an `extends` brand's own `extends` is not resolved recursively. The plugin warns when it finds one; `vite-brand isolate <brand>` turns the middle brand into a self-contained one.
+- `extends` can be at most 10 levels deep.
+- A generated `tsconfig.brand-<name>.json` lists the brands the new brand inherited from when it was created. When a brand further up later changes its `extends`, update the `paths` in that file by hand.
 - Inheritance works file by file: a brand's file replaces the `extends` brand's file at the same path entirely. File contents are never merged, so a brand that overrides a JSON or CSS file has to carry everything it needs from it.
 - `runtimeDir` (default `.runtime`) holds build artifacts, one directory per brand — add `.runtime/` to `.gitignore`. The directory of a brand that no longer exists is removed the next time the plugin starts.
 
