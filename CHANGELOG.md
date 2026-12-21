@@ -4,9 +4,10 @@
 
 **Added**
 
+- `vite-brand migrate` updates a project written for the single runtime directory: it rewrites CSS `@import` / `@source` and JS imports that point into the old directory to the `@brand` alias, deletes the old runtime directories, and lists every other line that still mentions the old path. `--dry-run` only reports; `--runtime-dir` names an old `runtimeDir` other than `./.runtime/brand`
 - Tailwind v4's `@source` accepts the plugin's aliases: write `@source "@brand";` instead of a relative path into the runtime directory (`@source "../.runtime/brand";`). Tailwind resolves `@source` itself and ignores Vite aliases, where an alias fails silently: the build succeeds and the brand's classes are simply missing. The plugin now replaces the alias with the real path before Tailwind reads the CSS, for `@brand`, `@brand-components`, `@brand-router`, `@brand-assets` and your own `aliases`, with or without a subpath, wherever `whiteLabel()` sits in `plugins`. `@import "@brand/tailwind.css";` already works without help. Relative paths keep working
 - `public/` is merged file by file like the other brand files: the brand's `public`, then the `extends` brand's, then the project's own public directory. Shared files can stay in the project's `public/`, and a brand only adds the files it changes. Changes in any layer apply in dev without a restart
-- `public` (`"merge"`, `"brand"` or `"replace"`) and `publicExclude` (globs) choose which public files a brand gets. Set them in the plugin options for every brand and override them in a brand's `config.jsonc`. `publicRuntimeDir` sets where the merged directory lives (default `./.runtime/public`)
+- `public` (`"merge"`, `"brand"` or `"replace"`) and `publicExclude` (globs) choose which public files a brand gets. Set them in the plugin options for every brand and override them in a brand's `config.jsonc`.
 - `vite-brand list`: lists the brands, what each extends and which one is active. `--json` prints them as JSON for scripts
 - `vite-brand check`: validates every brand and reports all problems at once. Errors (exit code 1): `config.jsonc` that does not parse, a non-string `title` or `extends`, `extends` pointing at a missing brand or at itself, an active brand that does not exist. Warnings: chained `extends`, both `config.jsonc` and `config.json`, directories whose names are not valid brand names
 - `vite-brand build --all` builds every brand; `--mode <mode>` passes Vite's mode to each build
@@ -28,7 +29,14 @@
 
 **Changed**
 
-- A brand with its own `public/` no longer hides the project's `public/`: files the brand lacks now come from the project (and from the `extends` brand). Set `"public": "replace"` in the brand's `config.jsonc`, or `public: "replace"` in the plugin options, to keep the old behaviour. Vite's `publicDir` now always points at `.runtime/public/public`; the `publicDir` in your vite config becomes the project layer
+- **Breaking: each brand has its own runtime directory.** Brand files are composed into `.runtime/<brand>/brand` (was `.runtime/brand`) and the public directory into `.runtime/<brand>/public`. Starting one brand no longer replaces another brand's files, so different brands can build at the same time as separate `vite build` processes, and a dev server keeps its files while another brand is built. What changes for a project:
+  - `runtimeDir` now names the directory that holds every brand's directory (default `./.runtime`, was `./.runtime/brand`). A `runtimeDir` that still points at the old brand directory stops the plugin with an error
+  - `publicRuntimeDir` is removed; passing it is an error
+  - A CSS `@import` or `@source` that points into the runtime directory by path (`@source "../.runtime/brand"`) stops the build with an error naming the file. Use `@brand` instead; `vite-brand migrate` rewrites these
+  - The old `.runtime/brand` and `.runtime/public` are deleted the first time the plugin starts, and so is the directory of any brand that no longer exists
+  - The hashes in the output file names change once, because the module paths changed
+  - Projects that only use the `@brand` aliases with default options need no change. See "Migrating to per-brand runtime directories" in the README
+- A brand with its own `public/` no longer hides the project's `public/`: files the brand lacks now come from the project (and from the `extends` brand). Set `"public": "replace"` in the brand's `config.jsonc`, or `public: "replace"` in the plugin options, to keep the old behaviour. Vite's `publicDir` now always points at the composed directory, `.runtime/<brand>/public`; the `publicDir` in your vite config becomes the project layer
 - `vite-brand isolate` and `vite-brand create --isolate` also copy the `extends` brand's `public/`, unless the brand sets `"public": "replace"`. `vite-brand create` no longer warns that `public/` is not inherited
 - `vite-brand create` resolves the tsconfig (`extends` chains, package configs, `extends` arrays, `${configDir}`) itself instead of through TypeScript's API, so it works with any TypeScript version. `typescript` is no longer an optional peer dependency. The generated `tsconfig.brand-<name>.json` is unchanged: a test compares the resolved values with TypeScript's own for the same tsconfig files
 - Built with tsdown instead of tsup. The published files keep their names and exports

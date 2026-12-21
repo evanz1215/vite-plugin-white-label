@@ -1,6 +1,6 @@
 /**
  * CLI 解析與指令分派(可測試:錯誤用 throw,互動用 io 注入)。
- * list / check / switch / create / isolate / build,全用 node:util parseArgs + readline,零依賴。
+ * list / check / switch / create / isolate / build / migrate,全用 node:util parseArgs + readline,零依賴。
  */
 import path from "path";
 import { existsSync, readFileSync } from "fs";
@@ -17,6 +17,7 @@ import {
 } from "./actions";
 import { assertBrandName, DEFAULT_ENV_KEY } from "../options";
 import { buildBrands } from "./build";
+import { migrate } from "./migrate";
 
 export interface RunIO {
   input?: NodeJS.ReadableStream;
@@ -38,6 +39,12 @@ Commands:
   isolate [brand]    Turn an inheriting brand into a standalone one
   build <brands..>   Build each brand in turn into <out-dir>/<brand>/.
                      --all builds every brand; --mode <mode> sets Vite's mode
+  migrate            Update a project written for the single runtime directory of
+                     earlier versions: rewrites paths into it (CSS @import/@source,
+                     JS imports) to the @brand alias, deletes the old runtime
+                     directories and lists what is left to change by hand.
+                     --dry-run only reports; --runtime-dir <dir> is the old
+                     runtimeDir (default: ./.runtime/brand)
 
 Options:
   --dir            Brands directory (default: ./brands)
@@ -143,6 +150,8 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       all: { type: "boolean", short: "a", default: false },
       mode: { type: "string", short: "m" },
       json: { type: "boolean", default: false },
+      "dry-run": { type: "boolean", default: false },
+      "runtime-dir": { type: "string", default: "./.runtime/brand" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -374,6 +383,45 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           configFile: values.config,
           mode: values.mode,
         });
+        break;
+      }
+
+      case "migrate": {
+        const dryRun = values["dry-run"];
+        const { rewritten, manual, removed } = await migrate({
+          cwd: process.cwd(),
+          oldRuntimeDir: values["runtime-dir"],
+          outDir: values["out-dir"],
+          dryRun,
+        });
+        const did = (done: string, would: string) => (dryRun ? would : done);
+        for (const r of rewritten) {
+          output.write(
+            `${green("✔")} ${r.file}: ${did("rewrote", "would rewrite")} ${r.count} path(s) to @brand\n`,
+          );
+        }
+        for (const dir of removed) {
+          output.write(
+            `${green("✔")} ${did("Deleted", "Would delete")} the old runtime directory ${dir}\n`,
+          );
+        }
+        if (manual.length > 0) {
+          output.write(
+            `\n${yellow("!")} Still refers to the old runtime directory, change by hand:\n`,
+          );
+          for (const m of manual) {
+            output.write(`  ${m.file}:${m.line}  ${m.text}\n`);
+          }
+          output.write(
+            `\n  runtimeDir is now the directory holding one directory per brand\n` +
+              `  (default ./.runtime): remove the option, or point it one level up.\n` +
+              `  publicRuntimeDir was removed. Ignore the whole runtime directory in\n` +
+              `  .gitignore (.runtime/), not only .runtime/brand.\n`,
+          );
+        }
+        if (rewritten.length + removed.length + manual.length === 0) {
+          output.write(`${green("✔")} Nothing to migrate\n`);
+        }
         break;
       }
 

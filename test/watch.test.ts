@@ -8,7 +8,6 @@ import {
   createShadow,
   createShadowHandler,
   createWatchHandler,
-  MARKER,
   shadowPlugin,
   TMP_PREFIX,
 } from "../src/plugins/shadow";
@@ -154,7 +153,7 @@ describe("createShadowHandler", () => {
         .map(String)
         .map((f) => f.replaceAll("\\", "/"))
         .sort(),
-    ).toEqual([MARKER, "config.jsonc", "views", "views/Home.vue"].sort());
+    ).toEqual(["config.jsonc", "views", "views/Home.vue"].sort());
   });
 });
 
@@ -182,7 +181,7 @@ describe("shadowPlugin", () => {
 
     // config:publicDir 一律指向 public 合成目錄(合併細節見 public.test.ts)
     expect((plugin.config as Function)()).toEqual({
-      publicDir: path.join(ctx.publicRuntimeDir, "public"),
+      publicDir: ctx.publicRuntimeDir,
     });
 
     await fs.rm(ctx.runtimeDir, { recursive: true, force: true });

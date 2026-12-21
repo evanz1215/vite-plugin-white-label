@@ -189,7 +189,7 @@ pnpm brand build --all             # every brand
 pnpm brand build --all --mode staging  # Vite's mode: reads .env.staging
 ```
 
-Each brand outputs a complete site to `dist/<brand>/`, ready to deploy as-is as each client's site root. Brands are built sequentially (the shadow directory is a global singleton) — the CLI handles this for you.
+Each brand outputs a complete site to `dist/<brand>/`, ready to deploy as-is as each client's site root. Brands are built one after another.
 
 A single brand can also be built without the CLI, using the environment variable directly:
 
@@ -208,7 +208,26 @@ vite preview --outDir dist/client-a
 
 `vite preview` serves what was built and nothing else: it does not read the brand setting, and `vite-brand switch` does not change what it shows. The plugin does nothing during preview, so the runtime directory of a dev server running at the same time is left alone.
 
+Each brand has its own runtime directory, so separate `vite build` processes can also build different brands at the same time, for example as a CI matrix or parallel tasks in a task runner:
+
+```bash
+VITE_BRAND=client-a vite build --outDir dist/client-a --bypass-lock &
+VITE_BRAND=client-b vite build --outDir dist/client-b --bypass-lock &
+wait
+```
+
+Recent Vite 8 releases (8.4 does, 8.1 does not) refuse a second `vite build` in the same project unless `--bypass-lock` is passed. Leave the flag out on versions without the lock (Vite 6, 7 and early 8). With the Tailwind v3 `tailwind` option the preset file is shared by every brand, so those builds must still run one at a time.
+
 > A bare `vite build` writes to `dist/` and empties it first, which also removes the `dist/<brand>/` directories written by `vite-brand build`. If you use both, give one of them another `--outDir`.
+
+### `migrate` — update a project from an earlier version
+
+```bash
+pnpm brand migrate --dry-run   # show what would change
+pnpm brand migrate
+```
+
+Rewrites paths that point into the old single runtime directory to the `@brand` alias, deletes the old runtime directories and lists what is left to change by hand. See [Migrating to per-brand runtime directories](#migrating-to-per-brand-runtime-directories).
 
 ### Common options
 
@@ -231,13 +250,12 @@ export default defineConfig({
     vue(),
     whiteLabel({
       brandsDir: "./brands", // brands directory
-      runtimeDir: "./.runtime/brand", // shadow composition directory (add to .gitignore)
+      runtimeDir: "./.runtime", // composed directories, one per brand (add to .gitignore)
       envKey: "VITE_BRAND", // env variable name that holds the active brand
       defaultBrand: "default", // fallback brand when the env variable isn't set
       ignore: [".DS_Store", "public/"], // filenames/path fragments excluded from the shadow
       public: "merge", // which public layers brands use (see "public directory" below)
       publicExclude: [], // public files left out of every brand
-      publicRuntimeDir: "./.runtime/public", // public composition directory (add to .gitignore)
       tailwind: false, // Tailwind v3 preset sync (not needed for v4, see below)
       aliases: {
         // project-specific aliases (optional)
@@ -255,12 +273,12 @@ Relative paths are resolved against Vite's `root`, and the brand variable is rea
 
 ### Built-in aliases
 
-| Alias               | Points to                   |
-| ------------------- | --------------------------- |
-| `@brand`            | `<runtimeDir>`              |
-| `@brand-components` | `<runtimeDir>/components`   |
-| `@brand-router`     | `<runtimeDir>/extra-router` |
-| `@brand-assets`     | `<runtimeDir>/assets`       |
+| Alias               | Points to                                 |
+| ------------------- | ----------------------------------------- |
+| `@brand`            | `<runtimeDir>/<brand>/brand`              |
+| `@brand-components` | `<runtimeDir>/<brand>/brand/components`   |
+| `@brand-router`     | `<runtimeDir>/<brand>/brand/extra-router` |
+| `@brand-assets`     | `<runtimeDir>/<brand>/brand/assets`       |
 
 ### config.jsonc
 
@@ -322,7 +340,7 @@ declare module "virtual:white-label" {
 
 ### public directory
 
-Like the other brand files, `public/` is merged file by file. Vite's `publicDir` points at a composed directory, `.runtime/public/public`, built from three layers, highest priority first:
+Like the other brand files, `public/` is merged file by file. Vite's `publicDir` points at a composed directory, `.runtime/<brand>/public`, built from three layers, highest priority first:
 
 1. the brand's `brands/<brand>/public`
 2. the `extends` brand's `public`
@@ -354,7 +372,7 @@ whiteLabel({
 | `brand`   | brand → `extends` brand           |
 | `replace` | the brand's own `public` only     |
 
-A file that would be merged in but that the brand must not serve cannot be deleted by the brand; list it in `publicExclude` instead. A brand's `public` and `publicExclude` are not inherited by the brands that extend it, and they are not part of `config` in `virtual:white-label`. Setting `publicDir: false` in your vite config removes only the project layer. The composed directory's location is set with `publicRuntimeDir` (default `./.runtime/public`; Vite serves its `public` subdirectory, so the ownership marker is never copied into `dist/`).
+A file that would be merged in but that the brand must not serve cannot be deleted by the brand; list it in `publicExclude` instead. A brand's `public` and `publicExclude` are not inherited by the brands that extend it, and they are not part of `config` in `virtual:white-label`. Setting `publicDir: false` in your vite config removes only the project layer. The composed directory sits next to the brand's files, in `<runtimeDir>/<brand>/public`; the ownership marker is one level up, so it is never copied into `dist/`.
 
 ### Tailwind branding
 
@@ -500,7 +518,7 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 - The Tailwind v4 setup is unchanged: `@source "@brand"` resolves to the app's own runtime directory.
 - The brands package and the apps must be on the same partition for hard links, which holds inside one repository.
 
-Different apps can build in parallel. Brands of the **same** app cannot, since they share one `runtimeDir`: build them with `vite-brand build a b c` (sequential), not as parallel tasks in a task runner (Turborepo, Nx, `pnpm -r --parallel`).
+Different apps can build in parallel, and so can brands of the same app, as separate `vite build` tasks in a task runner (Turborepo, Nx, `pnpm -r --parallel`): each brand has its own runtime directory. See the notes under [`build`](#build--batch-multi-brand-build).
 
 ## Nuxt
 
@@ -511,7 +529,12 @@ Tested with Nuxt 4.7.1 (Vite 8): the aliases, brand files and `extends` fallback
 import { fileURLToPath } from "node:url";
 import { whiteLabel } from "vite-plugin-white-label";
 
-const runtime = fileURLToPath(new URL("./app/.runtime/brand", import.meta.url));
+// Nuxt loads .env before this file, so the active brand is in process.env.
+// The fallback must match the plugin's defaultBrand
+const brand = process.env.VITE_BRAND ?? "default";
+const runtime = fileURLToPath(
+  new URL(`./app/.runtime/${brand}/brand`, import.meta.url),
+);
 
 export default defineNuxtConfig({
   vite: {
@@ -549,7 +572,7 @@ How it differs from a plain Vite app:
 
 ## How it works
 
-On startup, the files under `brands/<brand>` are **hard-linked** into `<runtimeDir>`; if the brand sets `extends`, files from the inherited brand are linked in only where the current brand hasn't overridden them. The `@brand` family of aliases point at this composed directory, so business code stays unaware of which brand is currently active.
+On startup, the files under `brands/<brand>` are **hard-linked** into `<runtimeDir>/<brand>/brand`; if the brand sets `extends`, files from the inherited brand are linked in only where the current brand hasn't overridden them. The `@brand` family of aliases point at this composed directory, so business code stays unaware of which brand is currently active.
 
 In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the module graph holds runtime paths, so once a link update for a file under `brands/` is finished, the plugin maps it to the corresponding runtime module and triggers a reload (framework-agnostic — works uniformly for `.vue`/`.tsx`/CSS). Editors that save via atomic writes (write to a temp file, then rename — e.g. JetBrains' safe write) swap out the inode, breaking the hard link; the plugin detects the inode change and relinks automatically.
 
@@ -566,7 +589,34 @@ In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the mod
 - `brands/` and `runtimeDir` must be on the **same filesystem partition** (a hard-link constraint); across partitions it automatically falls back to copying, but in that mode content changes are not automatically synced.
 - Brand inheritance is only one level deep: an `extends` brand's own `extends` is not resolved recursively. The plugin warns when it finds one; `vite-brand isolate <brand>` turns the middle brand into a self-contained one.
 - Inheritance works file by file: a brand's file replaces the `extends` brand's file at the same path entirely. File contents are never merged, so a brand that overrides a JSON or CSS file has to carry everything it needs from it.
-- `runtimeDir` and `publicRuntimeDir` (default `.runtime/brand` and `.runtime/public`) are build artifact directories — add `.runtime/` to `.gitignore`.
+- `runtimeDir` (default `.runtime`) holds build artifacts, one directory per brand — add `.runtime/` to `.gitignore`. The directory of a brand that no longer exists is removed the next time the plugin starts.
+
+## Migrating to per-brand runtime directories
+
+Earlier versions composed the active brand into one directory, `.runtime/brand`, which every brand shared. Each brand now has its own:
+
+|                           | before                                                  | now                                                                  |
+| ------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------- |
+| Brand files (`@brand`)    | `.runtime/brand`                                        | `.runtime/<brand>/brand`                                             |
+| Vite's `publicDir`        | `.runtime/public/public`                                | `.runtime/<brand>/public`                                            |
+| `runtimeDir` option       | the brand files' directory (default `./.runtime/brand`) | the directory holding every brand's directory (default `./.runtime`) |
+| `publicRuntimeDir` option | the public directory's parent                           | removed                                                              |
+
+A project that only uses the `@brand` aliases and the default options needs no change: the old `.runtime/brand` and `.runtime/public` are deleted the first time the plugin starts.
+
+Otherwise:
+
+1. Run `vite-brand migrate --dry-run`, then `vite-brand migrate`. It rewrites CSS `@import` / `@source` and JS imports that point into the old directory to `@brand` (`@source "../.runtime/brand"` becomes `@source "@brand"`), deletes the old runtime directories, and lists every other line that still mentions the old path. Pass `--runtime-dir <dir>` when your old `runtimeDir` was not `./.runtime/brand`.
+2. In `vite.config`, remove `publicRuntimeDir`. Remove `runtimeDir` too, or point it one level up (`"./.runtime/brand"` becomes `"./.runtime"`).
+3. Make `.gitignore` ignore the whole runtime directory (`.runtime/`).
+4. In a Nuxt project, update the `runtime` path in `nuxt.config.ts` as shown under [Nuxt](#nuxt).
+
+What you will see if a step is missed:
+
+- A CSS file that still points into the runtime directory by path stops the build with an error naming the file and the statement. Without that check, `@source` would fail silently and the brand's classes would be missing from the CSS.
+- `publicRuntimeDir` in the options, or a `runtimeDir` that still points at the old brand directory, stops the plugin with an error that says what to change.
+
+The module paths changed, so **the hashes in the output file names change once** even though the code is the same: browsers and CDNs fetch every asset again after the first deploy.
 
 ## Migrating from `defineBrandConfig`
 

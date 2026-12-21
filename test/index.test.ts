@@ -84,8 +84,9 @@ describe("whiteLabel", () => {
 describe("shadowReady", () => {
   it("createShadow 失敗時 tailwind 的等待被 reject;同一組 plugin 重新解析後可再成功", async () => {
     const root = await tempDir("vpt-ready-");
-    await fs.mkdir(path.join(root, "occupied"));
-    await fs.writeFile(path.join(root, "occupied/precious.txt"), "keep");
+    // 品牌的合成目錄是 <runtimeDir>/<brand>:那裡已經有別人的檔案
+    await fs.mkdir(path.join(root, "occupied/base"), { recursive: true });
+    await fs.writeFile(path.join(root, "occupied/base/precious.txt"), "keep");
     await fs.mkdir(path.join(root, "brands/base"), { recursive: true });
 
     const plugins = whiteLabel({
@@ -139,7 +140,7 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
 
     const hooks = runConfigHooks(plugins, { root });
     expect(hooks.alias.resolve.alias["@brand"]).toBe(
-      path.join(root, ".runtime/brand"),
+      path.join(root, ".runtime/client-a/brand"),
     );
     expect(brandAfterConfig(plugins, { root })).toBe("client-a");
   });
@@ -249,7 +250,7 @@ describe("vite preview(整組 plugin 停用)", () => {
       "export default { base: true };\n",
     );
     await fs.writeFile(path.join(root, "brands/other/only-other.txt"), "o");
-    const runtime = path.join(root, ".runtime/brand");
+    const runtime = path.join(root, ".runtime/base/brand");
     const preset = path.join(root, ".brand-env/tailwind.preset.ts");
 
     // dev server 以 base 品牌啟動
@@ -261,6 +262,8 @@ describe("vite preview(整組 plugin 停用)", () => {
     await resolvePreview(root, { defaultBrand: "other", tailwind: true });
     expect(existsSync(path.join(runtime, "only-base.txt"))).toBe(true);
     expect(existsSync(path.join(runtime, "only-other.txt"))).toBe(false);
+    // preview 的品牌也不會另外建立自己的合成目錄
+    expect(existsSync(path.join(root, ".runtime/other"))).toBe(false);
     expect(await fs.readFile(preset, "utf8")).toContain("base: true");
   });
 });
