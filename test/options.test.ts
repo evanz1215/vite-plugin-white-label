@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
-import os from "os";
 import path from "path";
 import {
   normalizePath,
@@ -8,6 +7,7 @@ import {
   resolveOptions,
   resolveTitle,
 } from "../src/options";
+import { tempDir } from "./helpers";
 
 describe("resolveOptions", () => {
   const root = "/proj";
@@ -98,7 +98,7 @@ describe("resolveOptions", () => {
 
 describe("readBrandConfig", () => {
   it("讀 config.jsonc(可含註解),沒有時 fallback 到 config.json,都沒有回傳 {}", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-opt-"));
+    const root = await tempDir("vpt-opt-");
     const write = async (rel: string, content: string) => {
       const p = path.join(root, rel);
       await fs.mkdir(path.dirname(p), { recursive: true });
@@ -121,14 +121,12 @@ describe("readBrandConfig", () => {
     expect(readBrandConfig(brandsDir, "b")).toEqual({ title: "B" });
     expect(readBrandConfig(brandsDir, "c")).toEqual({});
     expect(readBrandConfig(brandsDir, "missing")).toEqual({});
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
 describe("resolveTitle", () => {
   it("自己的 title 優先,沒有時沿用 extends 品牌的,都沒有回傳 undefined", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-title-"));
+    const root = await tempDir("vpt-title-");
     const brandsDir = path.join(root, "brands");
     await fs.mkdir(path.join(brandsDir, "base"), { recursive: true });
     await fs.writeFile(
@@ -141,8 +139,6 @@ describe("resolveTitle", () => {
     expect(resolveTitle(brandsDir, {})).toBeUndefined();
     // extends 品牌沒有 config 也不丟錯
     expect(resolveTitle(brandsDir, { extends: "missing" })).toBeUndefined();
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
