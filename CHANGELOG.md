@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+**Fixed**
+
+- Switching brands in dev (`vite-brand switch`, or editing a brand's `extends`) briefly broke the page: the browser could log `ERR_CONNECTION_RESET` or "Failed to reload /.runtime/brand/...", and pages loaded at that moment could fail. The runtime directory was emptied and relinked from scratch while the old dev server was still serving, so even files both brands share went missing for a moment. It is now synced in place. Files whose source is unchanged are left alone (same inode, no file event). Changed files are replaced in one step with a rename, so they never disappear. Only files the new brand lacks are deleted
+- Deleting a brand file that has an `extends` fallback now switches the runtime file to the fallback in one step, instead of deleting it and linking again
+- The Tailwind v3 preset is only rewritten when its content changes, so a brand switch no longer makes Tailwind reload its config for nothing
+
 **Changed**
 
+- HMR filtering moved from `handleHotUpdate` to Vite's `hotUpdate` hook (Vite 6+), which also sees deletions. Vite's own handling of runtime-file deletions is suppressed, since the old server would otherwise ask the browser to refetch modules during a brand switch. When a brand file with no fallback is deleted and a loaded page uses it, the plugin triggers a full reload instead
 - All CLI output (help, prompts, menus, results) and every error and warning the plugin and CLI raise are now in English; they were Chinese only. Scripts that match the old Chinese messages need updating
 
 ## 0.2.1

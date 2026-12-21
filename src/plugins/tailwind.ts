@@ -40,14 +40,15 @@ export const tailwindPlugin = (
     if (!tw) return;
     await fs.mkdir(path.dirname(tw.presetPath), { recursive: true });
 
-    const src = resolveSource(ctx);
-    if (src) {
-      await fs.copyFile(src, tw.presetPath);
-      return;
-    }
     // 沒有任何品牌設定(或剛被移除)→ 一律寫回空 preset:讓根設定的 import 不會
     // 失敗,也不會留著前一個品牌的殘留。
-    await fs.writeFile(tw.presetPath, EMPTY_PRESET);
+    const src = resolveSource(ctx);
+    const next = src ? await fs.readFile(src) : Buffer.from(EMPTY_PRESET);
+    // 內容沒變就不寫:preset 是 Tailwind 設定的依賴,每寫一次都會讓它重新載入。
+    // 切換品牌重啟 dev server 時舊 server 還在跑,沒必要的寫入只會多一輪重建
+    const current = await fs.readFile(tw.presetPath).catch(() => undefined);
+    if (current?.equals(next)) return;
+    await fs.writeFile(tw.presetPath, next);
   };
 
   return {
