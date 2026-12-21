@@ -5,7 +5,7 @@
   "description": "White-label / multi-brand system for Vite (Vue / React): hard-link shadow directory with brand inheritance (extends) and HMR",
   "repository": {
     "type": "git",
-    "url": "https://github.com/evanz1215/vite-plugin-white-label"
+    "url": "git+https://github.com/evanz1215/vite-plugin-white-label.git"
   },
   "type": "module",
   "main": "./dist/index.cjs",
@@ -13,10 +13,16 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "bin": {
     "vite-brand": "dist/cli.js"
@@ -25,6 +31,7 @@
     "dist",
     "docs"
   ],
+  "sideEffects": false,
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
@@ -32,7 +39,8 @@
     "test": "vitest run",
     "lint": "oxlint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "lint:package": "publint --strict && attw --pack . --profile node16"
   },
   "keywords": [
     "vite",
@@ -60,9 +68,11 @@
     "json5": "^2.2.3"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
     "@types/node": "^26.6.12",
     "oxlint": "^1.98.0",
     "prettier": "^3.10.3",
+    "publint": "^0.3.25",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vite": "^8.4.4",

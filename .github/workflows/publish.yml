@@ -36,5 +36,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm lint:package
       # 以 npm Trusted Publisher(OIDC)驗證,靠上面的 id-token: write,不需要 NPM_TOKEN
       - run: pnpm publish --no-git-checks --provenance

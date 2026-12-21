@@ -1,6 +1,6 @@
 import { defineConfig } from "vitest/config";
 
-// 沒有這個檔案時 vitest 會往上層找到 frontend-dev 的 vite.config.ts
+// 只跑套件本身的單元測試;examples/ 是各自獨立的 Vite 專案,不在這裡收集
 export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
