@@ -12,6 +12,12 @@ export const DEFAULT_IGNORE = [".DS_Store", "public/"];
 
 export const DEFAULT_ENV_KEY = "VITE_BRAND";
 
+/**
+ * vite-brand build 平行建置時設在子行程上的環境變數。plugin 以此判斷自己是不是
+ * 跟別的品牌同時在建置,擋下還共用同一份檔案的功能(見 tailwind plugin)。
+ */
+export const PARALLEL_ENV = "VITE_PLUGIN_WHITE_LABEL_PARALLEL";
+
 export const PUBLIC_MODES: readonly PublicMode[] = [
   "merge",
   "brand",
