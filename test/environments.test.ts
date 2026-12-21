@@ -50,7 +50,14 @@ const setup = async () => {
     logLevel: "silent",
     appType: "custom",
     plugins: [whiteLabel({ defaultBrand: "client" })],
-    server: { middlewareMode: true, ws: false, watch: null },
+    server: {
+      middlewareMode: true,
+      ws: false,
+      watch: null,
+      // Vite 6/7 把檔案解析成真實路徑後,會檢查它在不在允許的目錄內,只允許 root
+      // (連結路徑)時,連沒有 plugin 的專案也載入失敗
+      fs: { allow: [real] },
+    },
     environments: { edge: { consumer: "server" } },
   });
   const runners = Object.fromEntries(
