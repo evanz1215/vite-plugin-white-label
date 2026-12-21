@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Added**
+
+- `virtual:white-label` module: `import brand from "virtual:white-label"` gives the brand the plugin is using (`name`, `extends`, `title`) and `config`, the brand's `config.jsonc` merged with the config of the brand it extends (shallow, the brand's own keys win). `name` is right even when the brand came from `defaultBrand` or a custom `envKey`, where `import.meta.env.VITE_BRAND` is `undefined`. Editing a `config.jsonc` on the dev server reloads the page with the new values
+- `vite-plugin-white-label/client` types: add it to `compilerOptions.types` to type `virtual:white-label` and the `DEV` constant. Remove your own `declare const DEV: boolean` when you add it. Augment `WhiteLabelBrandConfig` to type your own config keys
+
 **Fixed**
 
 - When linking the runtime directory failed, the error was reported while other files were still being linked, so a temp file could stay behind and a late rename could land after the next rebuild had started. The rebuild now waits for every file before it reports the first error
