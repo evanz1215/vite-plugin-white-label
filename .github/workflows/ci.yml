@@ -46,7 +46,16 @@ jobs:
       - name: Pin vite ${{ matrix.vite }}
         run: pnpm add -D vite@${{ matrix.vite }}
       - run: pnpm typecheck
-      - run: pnpm test
+      # 覆蓋率只在一個組合量(vite 8 / ubuntu):各組合跑的是同一套測試,
+      # 數字幾乎一樣,沒必要每個都量;門檻在 vitest.config.ts
+      - if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.vite == '8') }}
+        run: pnpm test
+      - name: Test with coverage
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.vite == '8' }}
+        run: pnpm test:coverage
+      - name: Coverage summary
+        if: ${{ always() && matrix.os == 'ubuntu-latest' && matrix.vite == '8' && hashFiles('coverage/coverage-summary.json') != '' }}
+        run: node .github/scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
       - run: pnpm build
 
   lint:
