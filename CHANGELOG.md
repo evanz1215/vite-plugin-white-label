@@ -4,6 +4,7 @@
 
 **Added**
 
+- Tailwind v4's `@source` accepts the plugin's aliases: write `@source "@brand";` instead of a relative path into the runtime directory (`@source "../.runtime/brand";`). Tailwind resolves `@source` itself and ignores Vite aliases, where an alias fails silently: the build succeeds and the brand's classes are simply missing. The plugin now replaces the alias with the real path before Tailwind reads the CSS, for `@brand`, `@brand-components`, `@brand-router`, `@brand-assets` and your own `aliases`, with or without a subpath, wherever `whiteLabel()` sits in `plugins`. `@import "@brand/tailwind.css";` already works without help. Relative paths keep working
 - `vite-brand list`: lists the brands, what each extends and which one is active. `--json` prints them as JSON for scripts
 - `vite-brand check`: validates every brand and reports all problems at once. Errors (exit code 1): `config.jsonc` that does not parse, a non-string `title` or `extends`, `extends` pointing at a missing brand or at itself, an active brand that does not exist. Warnings: chained `extends`, both `config.jsonc` and `config.json`, directories whose names are not valid brand names
 - `vite-brand build --all` builds every brand; `--mode <mode>` passes Vite's mode to each build

@@ -338,19 +338,21 @@ v4 的主題設定就是 CSS 檔,shadow 目錄與繼承機制直接涵蓋,零設
 
 (這裡的 `@theme` 是 Tailwind v4 自己的 CSS at-rule,跟本套件的品牌概念無關,語法上由 Tailwind 解析。)
 
-根 CSS 以相對路徑 import runtime 目錄那份(`@import` 由 Tailwind 解析,請用相對路徑而非 alias):
+根 CSS 透過 `@brand` alias 引用目前的品牌:
 
 ```css
 /* src/style.css */
 @import "tailwindcss" source(none);
-@import "../.runtime/brand/tailwind.css";
+@import "@brand/tailwind.css";
 
 /* 只掃描專案原始碼與當前品牌 */
 @source "../src";
-@source "../.runtime/brand";
+@source "@brand";
 ```
 
-`source(none)` 關閉 Tailwind 的自動偵測:自動偵測會掃描 `brands/` 下所有品牌,讓每個品牌的 CSS 都帶著其他品牌的 class。以 `@source` 列出 runtime 目錄就只掃描當前品牌(Tailwind 預設略過 gitignore 的目錄,明確列出才會掃描),在品牌檔案新增 class 一樣會熱更新。
+`source(none)` 關閉 Tailwind 的自動偵測:自動偵測會掃描 `brands/` 下所有品牌,讓每個品牌的 CSS 都帶著其他品牌的 class。`@source "@brand"` 就只掃描當前品牌,在品牌檔案新增 class 一樣會熱更新。
+
+`@source` 由 Tailwind 自己解析,它不認得 Vite 的 alias,所以 plugin 會在 Tailwind 讀到 CSS 之前,把 alias 換成實際路徑。`@brand`、`@brand-components`、`@brand-router`、`@brand-assets` 以及你在 `aliases` 傳入的 alias 都適用,可以帶子路徑(`@source "@brand/views"`),`whiteLabel()` 在 `plugins` 裡排在哪裡都可以。`@import` 不需要處理:Tailwind 的 Vite 外掛解析 `@import` 時本來就會經過 Vite 的 alias。
 
 客戶品牌要換色就放一份自己的 `tailwind.css` 覆蓋;沒放就自動沿用 `extends` 品牌的。編輯 token 一樣走 HMR 即時生效。注意:基底品牌必須有這個檔案(import 目標要存在)。
 
@@ -462,7 +464,7 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 - 品牌 package 要自己宣告品牌檔案 import 的依賴,例如把 `vue`、`vue-router` 同時列在 `peerDependencies` 與 `devDependencies`。建置本身不需要:hard link 建在各 app 的 `.runtime/` 底下,import 會從 app 解析。但 `tsc` / `vue-tsc` 是在檔案原本的位置檢查,pnpm 的嚴格結構讓它們看不到 app 的 `node_modules`(`Cannot find module 'vue-router'`)。
 - tsconfig 的 `paths` 改指向共用目錄(`"@brand/*": ["../../packages/brands/base/*"]`)。`create` 只會在執行它的那個 app 產生 `tsconfig.brand-<name>.json`;其他 app 要檢查新品牌的型別,需要各自補一份。
-- Tailwind v4 的設定不用改:`@source "../.runtime/brand"` 指向的是 app 自己的 runtime 目錄。
+- Tailwind v4 的設定不用改:`@source "@brand"` 會解析到 app 自己的 runtime 目錄。
 - 品牌 package 與各 app 必須在同一個分割區(hard link 的限制),同一個 repo 內通常都成立。
 
 不同 app 可以平行建置;**同一個** app 的多個品牌不行,因為它們共用同一個 `runtimeDir`。請用 `vite-brand build a b c`(依序建置),不要在 task runner(Turborepo、Nx、`pnpm -r --parallel`)裡拆成平行的 task。
