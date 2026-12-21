@@ -4,6 +4,7 @@ import { DEFAULT_ENV_KEY, resolveOptions } from "./options";
 import { aliasPlugin } from "./plugins/alias";
 import { shadowPlugin } from "./plugins/shadow";
 import { tailwindPlugin } from "./plugins/tailwind";
+import { virtualPlugin } from "./plugins/virtual";
 import type { BrandOptions, ResolvedBrandOptions } from "./types";
 
 export type { BrandOptions, BrandConfig } from "./types";
@@ -102,6 +103,7 @@ export const whiteLabel = (options: BrandOptions = {}): Plugin[] => {
       (err) => onShadowFailed(err),
     ),
     tailwindPlugin(getCtx, () => shadowReady),
+    virtualPlugin(getCtx),
   ];
 
   return plugins.map((plugin) => ({ ...plugin, apply: notPreview }));

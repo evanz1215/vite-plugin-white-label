@@ -251,6 +251,45 @@ index.html 用法:
 
 Vite 原生的佔位符語法 `%VITE_TITLE%` 也會以同樣方式取代。品牌沒有設定 `title` 時,沿用 `extends` 品牌的標題。
 
+### 在程式碼裡讀取品牌(`virtual:white-label`)
+
+import `virtual:white-label` 就能讀到 plugin 目前使用的品牌,以及合併後的 `config.jsonc`:
+
+```ts
+import brand from "virtual:white-label";
+
+brand.name; // "client-a"
+brand.extends; // "base",沒有繼承時是 null
+brand.title; // 標題,自己沒設定時沿用 extends 品牌的,都沒有時是 null
+brand.config; // config.jsonc 與 extends 品牌的 config.jsonc 合併後的結果
+```
+
+- `brand.name` 一定是 plugin 實際採用的品牌,品牌來自 `defaultBrand` 或自訂的 `envKey` 時也一樣。這兩種情況下 `import.meta.env.VITE_BRAND` 會是 `undefined`。
+- `brand.config` 包含 `config.jsonc` 的所有欄位,品牌專屬的值(客服電話、功能開關等)可以放在這裡。extends 品牌的欄位在下,品牌自己的欄位會蓋過去。合併是淺層的:巢狀物件會整個被取代,和品牌檔案取代繼承檔案的方式相同。`extends` 本身不會出現在 `config` 裡。
+- 這些值會被打包進前端程式碼,任何人都看得到。不要在 `config.jsonc` 放任何密鑰。
+- dev server 上修改 `config.jsonc` 會以新的值重新整理頁面。建置後這個模組只是幾個常數。
+
+型別方面,在 tsconfig 的 `compilerOptions.types` 加上 `vite-plugin-white-label/client`,它提供 `virtual:white-label` 與 `DEV` 常數的型別:
+
+```jsonc
+{
+  "compilerOptions": {
+    "types": ["vite/client", "vite-plugin-white-label/client"],
+  },
+}
+```
+
+自訂欄位的型別,在 `.d.ts` 檔裡擴充 `WhiteLabelBrandConfig`:
+
+```ts
+declare module "virtual:white-label" {
+  interface WhiteLabelBrandConfig {
+    supportPhone?: string;
+    features?: { chat: boolean };
+  }
+}
+```
+
 ### public 目錄
 
 品牌有 `brands/<brand>/public` 目錄時,會自動設為 Vite 的 `publicDir`(優先於 vite config 裡的 `publicDir`);沒有就沿用 vite config 的設定(未設定則為 Vite 預設的 `<root>/public`)。因此各品牌共用的 public 可以繼續放在專案自己的 `public/`,只有需要獨立 public 的品牌才建立這個目錄。
@@ -359,11 +398,13 @@ import "virtual:uno.css";
 
 ### DEV 常數
 
-plugin 會注入全域常數 `DEV`(`mode === "development"`),可在業務程式碼直接使用;TypeScript 專案可在 `env.d.ts` 補上:
+plugin 會注入全域常數 `DEV`(`mode === "development"`),可在業務程式碼直接使用。TypeScript 專案可以從 `vite-plugin-white-label/client` 取得它的型別(見上方),或自己在 `env.d.ts` 宣告:
 
 ```ts
 declare const DEV: boolean;
 ```
+
+兩種方式擇一:兩邊都宣告會出現重複宣告的錯誤。
 
 `DEV` 是很常見的名稱,注入的值會蓋掉你自己的 `define.DEV`。專案已經定義 `DEV` 時,用 `whiteLabel({ defineDev: false })` 關閉注入。
 
@@ -463,6 +504,7 @@ export default defineConfig({
 - 各品牌 `tailwind.css` 中的 Tailwind v4 `@theme` tokens:品牌色、標題字體與卡片圓角(`bg-brand`、`font-display`、`rounded-card`…),共用頁面也會跟著品牌變化。`vue-unocss` 改把同樣的 tokens 以 CSS 變數放在各品牌的 `theme.css`,在 `uno.config.ts` 命名一次
 - `aliases` 選項(`@shared`),品牌檔案裡也能用
 - `DEV`:debug 面板只在 dev server 載入,不會進到打包結果
+- `virtual:white-label`:debug 面板顯示目前的品牌與它繼承的品牌,型別來自 `tsconfig.app.json` 裡的 `vite-plugin-white-label/client`
 - `config.jsonc` 的 `title` 決定分頁標題;`client-b` 用品牌自己的 `public/` 提供 favicon
 - 每個品牌各自型別檢查:`tsconfig.app.json` 的 `@brand` paths 指向 `base`,其他品牌由 `vite-brand create` 產生的 `tsconfig.brand-<name>.json` 檢查,`pnpm typecheck` 一次涵蓋三個品牌
 

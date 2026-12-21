@@ -51,6 +51,8 @@ Brand files are compiled through the shadow directory, so the project's other al
 "@brand-components/*": ["./brands/default/components/*"]
 ```
 
+Add `"vite-plugin-white-label/client"` to that tsconfig's `compilerOptions.types` (beside `"vite/client"`). It types the `DEV` constant and the `virtual:white-label` module; remove any `declare const DEV: boolean` the project already has, or it is declared twice. Skip it when the project passes `defineDev: false` and keeps its own `DEV`.
+
 Point `paths` at the base brand's directory, never at `.runtime/`: the runtime directory does not exist in a fresh checkout or CI. Keep the project's existing `paths` entries; the brand entry is added beside them.
 
 Every brand that overrides files needs its own `tsconfig.brand-<name>.json` listed in the root `tsconfig.json` `references`. `brand create` generates both when `typescript` is installed. For a brand that existed before this step, write it by hand:

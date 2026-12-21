@@ -251,6 +251,45 @@ index.html での使用例:
 
 Vite 標準のプレースホルダー構文 `%VITE_TITLE%` も同様に置換されます。`title` を持たないブランドは、`extends` 先ブランドのタイトルを引き継ぎます。
 
+### コードからブランドを読む(`virtual:white-label`)
+
+`virtual:white-label` を import すると、プラグインが使用中のブランドと、マージ済みの `config.jsonc` を読めます。
+
+```ts
+import brand from "virtual:white-label";
+
+brand.name; // "client-a"
+brand.extends; // "base"、継承がなければ null
+brand.title; // タイトル。未設定なら extends 先から継承し、どちらにもなければ null
+brand.config; // config.jsonc と extends 先の config.jsonc をマージしたもの
+```
+
+- `brand.name` は常にプラグインが解決したブランドです。`defaultBrand` やカスタムの `envKey` から決まった場合も同じです。これらの場合 `import.meta.env.VITE_BRAND` は `undefined` になります。
+- `brand.config` には `config.jsonc` のすべてのキーが入るため、ブランド固有の値(サポート電話番号、機能フラグなど)をここに置けます。extends 先のキーが下に、ブランド自身のキーが上書きします。マージは浅く、ネストしたオブジェクトは丸ごと置き換わります。ブランドのファイルが継承元のファイルを置き換えるのと同じです。`extends` 自体は `config` に含まれません。
+- 値はクライアントのバンドルに含まれ、誰でも読めます。`config.jsonc` に秘密情報を入れないでください。
+- dev サーバーで `config.jsonc` を編集すると、新しい値でページが再読み込みされます。ビルド後のモジュールはいくつかの定数になります。
+
+型を使うには、tsconfig の `compilerOptions.types` に `vite-plugin-white-label/client` を追加します。`virtual:white-label` と `DEV` 定数の型が入ります。
+
+```jsonc
+{
+  "compilerOptions": {
+    "types": ["vite/client", "vite-plugin-white-label/client"],
+  },
+}
+```
+
+独自のキーの型は、`.d.ts` ファイルで `WhiteLabelBrandConfig` を拡張して宣言します。
+
+```ts
+declare module "virtual:white-label" {
+  interface WhiteLabelBrandConfig {
+    supportPhone?: string;
+    features?: { chat: boolean };
+  }
+}
+```
+
 ### public ディレクトリ
 
 ブランドに `brands/<brand>/public` ディレクトリがある場合、自動的に Vite の `publicDir` として設定されます(vite config の `publicDir` より優先)。ない場合は vite config の設定がそのまま使われます(未設定なら Vite のデフォルト `<root>/public`)。そのため全ブランド共通の public はプロジェクト自身の `public/` に置いたままにでき、独自の public が必要なブランドだけがこのディレクトリを作成します。
@@ -359,11 +398,13 @@ import "virtual:uno.css";
 
 ### DEV 定数
 
-プラグインはグローバル定数 `DEV`(`mode === "development"`)を注入し、業務コードから直接利用できます。TypeScript プロジェクトでは `env.d.ts` に以下を追加してください。
+プラグインはグローバル定数 `DEV`(`mode === "development"`)を注入し、業務コードから直接利用できます。TypeScript プロジェクトでは `vite-plugin-white-label/client`(上記参照)から型を得るか、`env.d.ts` で自分で宣言します。
 
 ```ts
 declare const DEV: boolean;
 ```
+
+どちらか一方にしてください。両方で宣言すると重複宣言のエラーになります。
 
 `DEV` はよく使われる名前で、注入される値はプロジェクト自身の `define.DEV` を上書きします。プロジェクトがすでに `DEV` を定義している場合は、`whiteLabel({ defineDev: false })` で注入を無効にできます。
 
@@ -463,6 +504,7 @@ AI エージェントにこのプラグインを既存プロジェクトへ導�
 - 各ブランドの `tailwind.css` にある Tailwind v4 `@theme` トークン:ブランドカラー、見出しフォント、カードの角丸(`bg-brand`、`font-display`、`rounded-card` など)。共通ページもブランドに合わせて変わる。`vue-unocss` では同じトークンを各ブランドの `theme.css` に CSS 変数として置き、`uno.config.ts` で一度だけ名前を付ける
 - `aliases` オプション(`@shared`)、ブランドファイルからも使用
 - `DEV`:debug パネルは dev server でのみ読み込まれ、ビルドには含まれない
+- `virtual:white-label`:debug パネルが現在のブランドと継承元を表示。型は `tsconfig.app.json` の `vite-plugin-white-label/client` から
 - タブのタイトルは `config.jsonc` の `title`、`client-b` の favicon はブランド独自の `public/`
 - ブランドごとの型チェック:`tsconfig.app.json` の `@brand` paths は `base` を指し、他のブランドは `vite-brand create` が生成した `tsconfig.brand-<name>.json` でチェック。`pnpm typecheck` で3ブランドすべてを確認
 

@@ -129,6 +129,21 @@ export const resolveTitle = (
     ? readBrandConfig(brandsDir, config.extends).title
     : undefined);
 
+/**
+ * 品牌合併後的設定:extends 品牌的欄位在下、自己的欄位在上,淺合併(巢狀物件整個取代,
+ * 與檔案「整個覆蓋」的繼承方式一致)。extends 只屬於各自的 config,不進合併結果。
+ * 只往上一層,和 resolveTitle 相同 —— 合併結果的 title 與 resolveTitle 一致。
+ */
+export const resolveBrandConfig = (
+  brandsDir: string,
+  brand: string,
+): { extends: string | undefined; config: Omit<BrandConfig, "extends"> } => {
+  const { extends: parent, ...own } = readBrandConfig(brandsDir, brand);
+  if (!parent) return { extends: undefined, config: own };
+  const { extends: _upper, ...inherited } = readBrandConfig(brandsDir, parent);
+  return { extends: parent, config: { ...inherited, ...own } };
+};
+
 /** 統一使用 posix 分隔符,修掉 Windows 上 watcher 回傳 `\` 造成 replace 失效的問題 */
 export const normalizePath = (p: string) => p.replaceAll("\\", "/");
 

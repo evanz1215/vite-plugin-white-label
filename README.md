@@ -251,6 +251,45 @@ Usage in index.html:
 
 Vite's own placeholder syntax `%VITE_TITLE%` is replaced the same way. A brand without a `title` uses the title of its `extends` brand.
 
+### Reading the brand in code (`virtual:white-label`)
+
+Import `virtual:white-label` to read the brand the plugin is using and its merged `config.jsonc`:
+
+```ts
+import brand from "virtual:white-label";
+
+brand.name; // "client-a"
+brand.extends; // "base", or null
+brand.title; // the title, inherited from the extended brand when unset, or null
+brand.config; // config.jsonc merged with the extended brand's config.jsonc
+```
+
+- `brand.name` is always the brand the plugin resolved, also when it came from `defaultBrand` or from a custom `envKey`. `import.meta.env.VITE_BRAND` is `undefined` in those cases.
+- `brand.config` holds every key of `config.jsonc`, so a brand can keep its own values there (a support phone number, feature flags, ...). The extended brand's keys come first and the brand's own keys replace them. The merge is shallow: a nested object is replaced whole, the same way a brand file replaces the inherited file. `extends` itself is not part of `config`.
+- The values are bundled into the client code, so anyone can read them. Never put secrets in `config.jsonc`.
+- On the dev server, editing a `config.jsonc` reloads the page with the new values. In a build the module is a few constants.
+
+For types, add `vite-plugin-white-label/client` to `compilerOptions.types` in your tsconfig. It types `virtual:white-label` and the `DEV` constant:
+
+```jsonc
+{
+  "compilerOptions": {
+    "types": ["vite/client", "vite-plugin-white-label/client"],
+  },
+}
+```
+
+Declare the keys of your own config by augmenting `WhiteLabelBrandConfig` in a `.d.ts` file:
+
+```ts
+declare module "virtual:white-label" {
+  interface WhiteLabelBrandConfig {
+    supportPhone?: string;
+    features?: { chat: boolean };
+  }
+}
+```
+
 ### public directory
 
 When a brand has a `brands/<brand>/public` directory, it is automatically set as Vite's `publicDir` (taking precedence over `publicDir` in your vite config). Otherwise your vite config's setting is kept (or Vite's default `<root>/public` if unset). Public files shared by all brands can therefore stay in the project's own `public/`; only brands that need their own public create this directory.
@@ -359,11 +398,13 @@ import "virtual:uno.css";
 
 ### DEV constant
 
-The plugin injects a global constant `DEV` (`mode === "development"`) that can be used directly in business code; TypeScript projects can declare it in `env.d.ts`:
+The plugin injects a global constant `DEV` (`mode === "development"`) that can be used directly in business code. TypeScript projects get its type from `vite-plugin-white-label/client` (see above), or can declare it themselves in `env.d.ts`:
 
 ```ts
 declare const DEV: boolean;
 ```
+
+Use one or the other: declaring it in both places is a duplicate declaration error.
 
 `DEV` is a common name, and the injected value replaces a `define.DEV` of your own. If the project already defines `DEV`, turn the injection off with `whiteLabel({ defineDev: false })`.
 
@@ -463,6 +504,7 @@ Where each feature is used:
 - Tailwind v4 `@theme` tokens in each brand's `tailwind.css`: colour, heading font and card corners (`bg-brand`, `font-display`, `rounded-card`, ...), so the shared pages change with the brand too. `vue-unocss` keeps the same tokens as CSS variables in each brand's `theme.css`, named once in `uno.config.ts`
 - The `aliases` option (`@shared`), used from brand files too
 - `DEV`: the debug panel is loaded only on the dev server and is left out of builds
+- `virtual:white-label`: the debug panel shows the active brand and what it extends, typed through `vite-plugin-white-label/client` in `tsconfig.app.json`
 - `config.jsonc` `title` for the tab title, and a brand `public/` for `client-b`'s favicon
 - Per-brand type checking: `tsconfig.app.json` points the `@brand` paths at `base`, and the `tsconfig.brand-<name>.json` files from `vite-brand create` check the other brands, so `pnpm typecheck` covers all three
 

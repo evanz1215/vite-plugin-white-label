@@ -41,7 +41,7 @@ const resolveIn = (
   );
 
 describe("whiteLabel", () => {
-  it("回傳四個 plugin,context 排在最前面負責解析品牌設定", () => {
+  it("回傳五個 plugin,context 排在最前面負責解析品牌設定", () => {
     const plugins = whiteLabel();
 
     expect(plugins.map((p) => p.name)).toEqual([
@@ -49,6 +49,7 @@ describe("whiteLabel", () => {
       "vite-plugin-white-label:alias",
       "vite-plugin-white-label:shadow",
       "vite-plugin-white-label:tailwind",
+      "vite-plugin-white-label:virtual",
     ]);
 
     // 品牌設定在 context 的 config hook 才解析,在那之前取用要明確報錯
