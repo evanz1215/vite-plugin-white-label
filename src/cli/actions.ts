@@ -25,8 +25,10 @@ export interface CliContext {
 export const listBrands = async (brandsDir: string) => {
   if (!existsSync(brandsDir)) return [];
   const entries = await fs.readdir(brandsDir, { withFileTypes: true });
+  // readdir 的順序依檔案系統而定(ext4 是雜湊順序),選單編號要穩定就得排序
   return entries
     .filter((e) => e.isDirectory() && isBrandName(e.name))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((e) => ({
       name: e.name,
       config: readBrandConfig(brandsDir, e.name),

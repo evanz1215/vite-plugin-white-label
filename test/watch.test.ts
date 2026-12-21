@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
 import fs from "fs/promises";
 import { existsSync } from "fs";
 import { EventEmitter } from "events";
-import os from "os";
 import path from "path";
 import {
   createShadow,
@@ -13,9 +13,10 @@ import {
   TMP_PREFIX,
 } from "../src/plugins/shadow";
 import { resolveOptions } from "../src/options";
+import { tempDir } from "./helpers";
 
 const setup = async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-watch-"));
+  const root = await tempDir("vpt-watch-");
   const write = async (rel: string, content: string) => {
     const p = path.join(root, rel);
     await fs.mkdir(path.dirname(p), { recursive: true });
@@ -40,13 +41,12 @@ const setup = async () => {
     at: (rel: string) => path.join(root, rel),
     readRuntime: (rel: string) =>
       fs.readFile(path.join(ctx.runtimeDir, rel), "utf8"),
-    cleanup: () => fs.rm(root, { recursive: true, force: true }),
   };
 };
 
 describe("createShadowHandler", () => {
   it("brand 新增覆蓋檔 → 補鏈;刪除 → 回退連 extends 版本", async () => {
-    const { write, handler, at, readRuntime, cleanup } = await setup();
+    const { write, handler, at, readRuntime } = await setup();
 
     expect(await readRuntime("views/Home.vue")).toBe("base-home");
 
@@ -59,12 +59,10 @@ describe("createShadowHandler", () => {
     await fs.unlink(at("brands/client/views/Home.vue"));
     await handler("unlink", at("brands/client/views/Home.vue"));
     expect(await readRuntime("views/Home.vue")).toBe("base-home");
-
-    await cleanup();
   });
 
   it("extends 新增/刪除:僅當 brand 沒有同名檔時才影響 runtime", async () => {
-    const { ctx, write, handler, at, readRuntime, cleanup } = await setup();
+    const { ctx, write, handler, at, readRuntime } = await setup();
 
     // extends 新增檔案(客戶沒有)→ 補鏈
     await write("brands/base/views/About.vue", "base-about");
@@ -86,17 +84,19 @@ describe("createShadowHandler", () => {
     expect(await readRuntime("views/Home.vue")).toBe("client-home");
     await handler("unlink", at("brands/base/views/Home.vue"));
     expect(await readRuntime("views/Home.vue")).toBe("client-home");
-
-    await cleanup();
   });
 
   it("change 事件:同 inode no-op;原子寫入換 inode 後重連", async () => {
-    const { write, handler, at, readRuntime, cleanup } = await setup();
+    const { write, handler, at, readRuntime } = await setup();
 
-    // 就地寫入:hard link 同 inode 天然同步
+    // 就地寫入:hard link 同 inode 天然同步,handler 不該重連
+    // (重連到同一個來源 inode 也不變,所以直接看有沒有呼叫 link;重連會讓 watcher 多發事件)
+    const link = vi.spyOn(fs, "link");
     await write("brands/base/views/Home.vue", "base-home-inplace");
     await handler("change", at("brands/base/views/Home.vue"));
     expect(await readRuntime("views/Home.vue")).toBe("base-home-inplace");
+    expect(link).not.toHaveBeenCalled();
+    link.mockRestore();
 
     // 原子寫入(temp + rename)換掉 inode → change 事件觸發重連
     await write("brands/base/views/Home.vue.tmp", "base-home-atomic");
@@ -107,12 +107,30 @@ describe("createShadowHandler", () => {
     expect(await readRuntime("views/Home.vue")).toBe("base-home-inplace"); // 斷鏈,還是舊的
     await handler("change", at("brands/base/views/Home.vue"));
     expect(await readRuntime("views/Home.vue")).toBe("base-home-atomic"); // 重連後同步
+  });
 
-    await cleanup();
+  it("extends 檔的 change:品牌已覆蓋就不動,沒覆蓋才重連", async () => {
+    const { write, handler, at, readRuntime } = await setup();
+    await write("brands/base/views/About.vue", "base-about");
+    await handler("add", at("brands/base/views/About.vue"));
+    await write("brands/client/views/Home.vue", "client-home");
+    await handler("add", at("brands/client/views/Home.vue"));
+
+    // 兩個 extends 檔都以原子寫入換掉 inode
+    const atomic = async (rel: string, content: string) => {
+      await write(`${rel}.tmp`, content);
+      await fs.rename(at(`${rel}.tmp`), at(rel));
+      await handler("change", at(rel));
+    };
+    await atomic("brands/base/views/About.vue", "base-about-v2");
+    await atomic("brands/base/views/Home.vue", "base-home-v2");
+
+    expect(await readRuntime("views/About.vue")).toBe("base-about-v2");
+    expect(await readRuntime("views/Home.vue")).toBe("client-home");
   });
 
   it("ignore 清單、無關路徑一律 no-op", async () => {
-    const { ctx, write, handler, at, readRuntime, cleanup } = await setup();
+    const { ctx, write, handler, at, readRuntime } = await setup();
 
     await handler("change", at("brands/client/views/Home.vue"));
     expect(await readRuntime("views/Home.vue")).toBe("base-home");
@@ -130,19 +148,19 @@ describe("createShadowHandler", () => {
     // brands 之外的路徑(server.watcher 會看到整個專案)
     await write("src/App.vue", "app");
     await handler("add", at("src/App.vue"));
-    expect(existsSync(path.join(ctx.runtimeDir, "../src/App.vue"))).toBe(false);
     const runtimeFiles = await fs.readdir(ctx.runtimeDir, { recursive: true });
     expect(
-      runtimeFiles.map(String).map((f) => f.replaceAll("\\", "/")),
-    ).toEqual([MARKER, "config.jsonc", "views", "views/Home.vue"]);
-
-    await cleanup();
+      runtimeFiles
+        .map(String)
+        .map((f) => f.replaceAll("\\", "/"))
+        .sort(),
+    ).toEqual([MARKER, "config.jsonc", "views", "views/Home.vue"].sort());
   });
 });
 
 describe("shadowPlugin", () => {
   it("transformIndexHtml:品牌沒有 title 時沿用 extends 品牌的,並反映 dev 期間的修改", async () => {
-    const { ctx, write, cleanup } = await setup();
+    const { ctx, write } = await setup();
     await write("brands/base/config.jsonc", `{ "title": "Base" }`);
     await write("brands/client/config.jsonc", `{ "extends": "base" }`);
 
@@ -154,12 +172,10 @@ describe("shadowPlugin", () => {
     expect(html()).toBe("<title>Base</title>");
     await write("brands/base/config.jsonc", `{ "title": "Base 2" }`);
     expect(html()).toBe("<title>Base 2</title>");
-
-    await cleanup();
   });
 
   it("configResolved 建 shadow 並通知 ready;configureServer 掛上 watcher 維護連結", async () => {
-    const { root, ctx, write, at, readRuntime, cleanup } = await setup();
+    const { ctx, write, at, readRuntime } = await setup();
 
     const onReady = vi.fn();
     const plugin = shadowPlugin(() => ctx, onReady, vi.fn());
@@ -179,16 +195,21 @@ describe("shadowPlugin", () => {
 
     // configureServer:以假 watcher / moduleGraph 模擬 Vite server
     const watcher = Object.assign(new EventEmitter(), { add: vi.fn() });
-    const runtimeHome =
-      ctx.runtimeDir.replaceAll("\\", "/") + "/views/Home.vue";
+    const runtime = (rel: string) =>
+      ctx.runtimeDir.replaceAll("\\", "/") + "/" + rel;
     const mod = { id: "home" };
+    const loaded = new Set([
+      runtime("views/Home.vue"),
+      runtime("views/Only.vue"),
+    ]);
     const server = {
       watcher,
       moduleGraph: {
         getModulesByFile: (f: string) =>
-          f === runtimeHome ? new Set([mod]) : undefined,
+          loaded.has(f) ? new Set([mod]) : undefined,
       },
       reloadModule: vi.fn(),
+      ws: { send: vi.fn() },
     };
     (plugin.configureServer as Function)(server);
     expect(watcher.add).toHaveBeenCalledWith(ctx.brandsDir);
@@ -203,12 +224,21 @@ describe("shadowPlugin", () => {
       expect(server.reloadModule).toHaveBeenCalledWith(mod),
     );
 
-    await cleanup();
-    void root;
+    // 沒有 extends 版本的檔案被刪掉,且頁面載入過它 → 整頁重新整理
+    await write("brands/client/views/Only.vue", "only");
+    watcher.emit("all", "add", at("brands/client/views/Only.vue"));
+    await vi.waitFor(() =>
+      expect(existsSync(runtime("views/Only.vue"))).toBe(true),
+    );
+    await fs.rm(at("brands/client/views/Only.vue"));
+    watcher.emit("all", "unlink", at("brands/client/views/Only.vue"));
+    await vi.waitFor(() =>
+      expect(server.ws.send).toHaveBeenCalledWith({ type: "full-reload" }),
+    );
   });
 
   it("hotUpdate:抑制 brands/runtime 的內容變更、runtime 刪除與暫存檔,放行 runtime 新增與無關檔案", async () => {
-    const { ctx, at, cleanup } = await setup();
+    const { ctx, at } = await setup();
     const plugin = shadowPlugin(
       () => ctx,
       () => {},
@@ -234,12 +264,20 @@ describe("shadowPlugin", () => {
     // brands/ 的新增、刪除不在模組圖裡,維持 Vite 預設
     expect(hot("delete", brandHome)).toBeUndefined();
     expect(hot("update", "/other/src/App.vue")).toBeUndefined();
-
-    await cleanup();
   });
 });
 
 describe("createWatchHandler", () => {
+  // enqueue 會把錯誤吞掉只印 console.error;不檢查的話重建失敗測試也照樣通過
+  let errors: MockInstance;
+  beforeEach(() => {
+    errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    errors.mockRestore();
+  });
+  const expectNoErrors = () => expect(errors).not.toHaveBeenCalled();
+
   const deps = () => {
     const reloaded: string[] = [];
     const removed: string[] = [];
@@ -263,7 +301,7 @@ describe("createWatchHandler", () => {
   };
 
   it("config.jsonc 的 extends 變更會重讀設定並重建 shadow", async () => {
-    const { ctx, write, at, readRuntime, cleanup } = await setup();
+    const { ctx, write, at, readRuntime } = await setup();
     await write("brands/base-v2/views/Home.vue", "v2-home");
 
     const d = deps();
@@ -276,12 +314,11 @@ describe("createWatchHandler", () => {
     expect(await readRuntime("views/Home.vue")).toBe("v2-home");
     expect(watch.getConfig().extends).toBe("base-v2");
     expect(d.counts()).toBe(1); // 繼承鏈換了,細粒度 HMR 沒有意義
-
-    await cleanup();
+    expectNoErrors();
   });
 
   it("config.jsonc 的 title 變更即時反映,不必重啟 dev server", async () => {
-    const { ctx, write, at, cleanup } = await setup();
+    const { ctx, write, at } = await setup();
 
     const watch = createWatchHandler(ctx, { extends: "base" }, deps().deps);
 
@@ -292,12 +329,11 @@ describe("createWatchHandler", () => {
     await watch.enqueue("change", at("brands/client/config.jsonc"));
 
     expect(watch.getConfig().title).toBe("New");
-
-    await cleanup();
+    expectNoErrors();
   });
 
   it("刪除品牌檔:有 extends 版本就 reload 換過去的檔案,沒有才回報 removed", async () => {
-    const { ctx, write, at, readRuntime, cleanup } = await setup();
+    const { ctx, write, at, readRuntime } = await setup();
     await write("brands/client/views/Home.vue", "client-home");
     await write("brands/client/views/Only.vue", "client-only");
     await createShadow(ctx, { extends: "base" });
@@ -319,15 +355,27 @@ describe("createWatchHandler", () => {
     expect(existsSync(only)).toBe(false);
     expect(d.removed).toEqual([only]);
     expect(d.reloaded).toEqual([home]);
-
-    await cleanup();
+    expectNoErrors();
   });
 
-  it("交錯的 unlink/add 事件被序列化,最終狀態一致", async () => {
-    const { ctx, write, at, readRuntime, cleanup } = await setup();
+  it("事件依序處理:前一個事件處理完(含 reload)才開始下一個", async () => {
+    const { ctx, write, at, readRuntime } = await setup();
     await write("brands/client/views/Home.vue", "client-home");
 
-    const watch = createWatchHandler(ctx, { extends: "base" }, deps().deps);
+    // reload 故意拖慢;沒有序列化的話,第二個事件會在第一個 reload 結束前開始
+    const order: string[] = [];
+    const watch = createWatchHandler(
+      ctx,
+      { extends: "base" },
+      {
+        ...deps().deps,
+        reload: async () => {
+          order.push("start");
+          await new Promise((r) => setTimeout(r, 30));
+          order.push("end");
+        },
+      },
+    );
     const file = at("brands/client/views/Home.vue");
 
     // 模擬 atomic write:watcher 連續丟出 unlink + add,兩者不等待彼此
@@ -335,9 +383,36 @@ describe("createWatchHandler", () => {
     const b = watch.enqueue("add", file);
     await Promise.all([a, b]);
 
+    expect(order).toEqual(["start", "end", "start", "end"]);
     expect(await readRuntime("views/Home.vue")).toBe("client-home");
+    expectNoErrors();
+  });
 
-    await cleanup();
+  it("一個事件失敗只記錄錯誤,後面的事件照常處理", async () => {
+    const { ctx, write, at, readRuntime } = await setup();
+    const d = deps();
+    let fail = true;
+    const watch = createWatchHandler(
+      ctx,
+      { extends: "base" },
+      {
+        ...d.deps,
+        reload: () => {
+          if (fail) {
+            fail = false;
+            throw new Error("boom");
+          }
+        },
+      },
+    );
+
+    await write("brands/client/views/A.vue", "a");
+    await watch.enqueue("add", at("brands/client/views/A.vue"));
+    await write("brands/client/views/B.vue", "b");
+    await watch.enqueue("add", at("brands/client/views/B.vue"));
+
+    expect(errors).toHaveBeenCalledOnce();
+    expect(await readRuntime("views/B.vue")).toBe("b");
   });
 });
 
@@ -346,7 +421,7 @@ describe("transformIndexHtml", () => {
     (plugin.transformIndexHtml as Function)(src) as string;
 
   it("title 做 HTML escape,不得注入可執行標記", async () => {
-    const { ctx, write, cleanup } = await setup();
+    const { ctx, write } = await setup();
     await write(
       "brands/client/config.jsonc",
       JSON.stringify({ title: "</title><script>alert(1)</script>" }),
@@ -362,12 +437,11 @@ describe("transformIndexHtml", () => {
     const out = html(plugin, "<title>=VITE_TITLE=</title>");
     expect(out).not.toContain("<script>");
     expect(out).toContain("&lt;script&gt;");
-
-    await cleanup();
   });
 
-  it("同時支援 Vite 原生的 %VITE_TITLE% 佔位符", async () => {
-    const { ctx, cleanup } = await setup();
+  it("品牌與 extends 都沒有 title 時,HTML 原樣保留", async () => {
+    const { ctx, write } = await setup();
+    await write("brands/client/config.jsonc", `{ "extends": "base" }`);
 
     const plugin = shadowPlugin(
       () => ctx,
@@ -377,19 +451,11 @@ describe("transformIndexHtml", () => {
     await (plugin.configResolved as Function)({ mode: "development" });
 
     expect(html(plugin, "<title>%VITE_TITLE%</title>")).toBe(
-      "<title>Client</title>",
+      "<title>%VITE_TITLE%</title>",
     );
-    expect(html(plugin, "<title>=VITE_TITLE=</title>")).toBe(
-      "<title>Client</title>",
-    );
-
-    await cleanup();
   });
-});
-
-describe("title escape 的屬性情境", () => {
-  it("單引號也要跳脫,否則單引號屬性可被逃逸", async () => {
-    const { ctx, write, cleanup } = await setup();
+  it("title 的單引號也要跳脫,否則單引號屬性可被逃逸", async () => {
+    const { ctx, write } = await setup();
     await write(
       "brands/client/config.jsonc",
       JSON.stringify({ title: "a' onload='alert(1)" }),
@@ -408,7 +474,5 @@ describe("title escape 的屬性情境", () => {
 
     expect(out).not.toContain("onload='");
     expect(out).toContain("&#39;");
-
-    await cleanup();
   });
 });

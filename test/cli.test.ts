@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import fs from "fs/promises";
 import { existsSync, readFileSync } from "fs";
 import os from "os";
@@ -20,9 +20,10 @@ import {
   readBrandConfig,
   resolveOptions,
 } from "../src/options";
+import { tempDir } from "./helpers";
 
 const setup = async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-cli-"));
+  const root = await tempDir("vpt-cli-");
   const write = async (rel: string, content: string) => {
     const p = path.join(root, rel);
     await fs.mkdir(path.dirname(p), { recursive: true });
@@ -60,7 +61,7 @@ const runCli = async (argv: string[], stdin = "") => {
 
 describe("cli actions", () => {
   it("switchBrand 改寫品牌變數並保留其他 key", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     await fs.writeFile(ctx.envFile, "VITE_BRAND=base\nVITE_OTHER=keep\n");
 
     switchBrand(ctx, "client");
@@ -68,22 +69,18 @@ describe("cli actions", () => {
     const env = readFileSync(ctx.envFile, "utf8");
     expect(env).toContain("VITE_BRAND=client");
     expect(env).toContain("VITE_OTHER=keep");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("switchBrand:env 檔不存在時直接建立", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     switchBrand(ctx, "client");
 
     expect(readFileSync(ctx.envFile, "utf8")).toBe("VITE_BRAND=client\n");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("createBrand 繼承模式:只建 config.jsonc", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     await createBrand(ctx, "client-b", "base", false);
 
@@ -93,12 +90,10 @@ describe("cli actions", () => {
     });
     const files = await fs.readdir(path.join(ctx.brandsDir, "client-b"));
     expect(files).toEqual(["config.jsonc"]);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("createBrand 繼承模式:來源本身有 extends → 複製來源的檔案並改繼承其上層", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     // 繼承只解析一層:若設成 extends: client,base 的 views/Home.vue 會整個消失
     const created = await createBrand(ctx, "client-c", "client", false, "C");
@@ -113,12 +108,10 @@ describe("cli actions", () => {
     expect(read("components/Logo.vue")).toBe("client-logo"); // 來源自己的檔案
     // 上層的檔案不複製,照常透過 extends 繼承
     expect(existsSync(path.join(ctx.brandsDir, "client-c/views"))).toBe(false);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("createBrand isolate 模式:完整複製含 extends 補檔,不設 extends", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     await createBrand(ctx, "client-full", "client", true);
 
@@ -132,12 +125,10 @@ describe("cli actions", () => {
     expect(existsSync(path.join(ctx.brandsDir, "client-full", "public"))).toBe(
       false,
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("isolateBrand 實體化 extends 並移除設定;已存在的品牌不接受重複建立", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     await isolateBrand(ctx, "client");
 
@@ -156,8 +147,6 @@ describe("cli actions", () => {
       "base",
       "client",
     ]);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
@@ -210,8 +199,6 @@ describe("writeBrandTsconfig", () => {
       { path: "./tsconfig.app.json" },
       { path: "./tsconfig.brand-client.json" },
     ]);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("isolate(無 from)只指向自己;baseUrl 為基準;根 tsconfig 帶註解則不改寫", async () => {
@@ -241,12 +228,10 @@ describe("writeBrandTsconfig", () => {
     expect(readFileSync(path.join(root, "tsconfig.json"), "utf8")).toBe(
       rootTsconfig,
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("paths 繼承自 extends 鏈上的其他檔案:一樣偵測得到,路徑換算成相對於新檔案", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-tsext-"));
+    const root = await tempDir("vpt-tsext-");
     const app = path.join(root, "app");
     const brandsDir = path.join(app, "brands");
     await fs.mkdir(path.join(brandsDir, "base"), { recursive: true });
@@ -283,8 +268,6 @@ describe("writeBrandTsconfig", () => {
         },
       },
     });
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("不需要時不產生:無 tsconfig / paths 未指向品牌 / 檔案已存在", async () => {
@@ -318,8 +301,6 @@ describe("writeBrandTsconfig", () => {
       await writeBrandTsconfig(root, ctx.brandsDir, "client", "base"),
     ).toBeUndefined();
     expect(readFileSync(target, "utf8")).toBe("mine");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("create 指令:單一 tsconfig 專案產生檔案並提示自行納入檢查", async () => {
@@ -343,8 +324,6 @@ describe("writeBrandTsconfig", () => {
       readJson(path.join(root, "tsconfig.brand-client-b.json")).compilerOptions
         .paths,
     ).toEqual({ "@brand/*": ["./brands/client-b/*", "./brands/base/*"] });
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("create -f 來源本身有 extends:提示改繼承上層,tsconfig 以上層為 fallback", async () => {
@@ -368,29 +347,32 @@ describe("writeBrandTsconfig", () => {
       readJson(path.join(root, "tsconfig.brand-client-c.json")).compilerOptions
         .paths,
     ).toEqual({ "@brand/*": ["./brands/client-c/*", "./brands/base/*"] });
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
-describe("cli run", () => {
-  it("listBrands 略過名稱不合法的目錄(共用品牌 package 的 node_modules)", async () => {
-    const { root, ctx } = await setup();
+describe("listBrands", () => {
+  it("略過名稱不合法的目錄(共用品牌 package 的 node_modules),並依名稱排序", async () => {
+    const { ctx } = await setup();
     await fs.mkdir(path.join(ctx.brandsDir, "node_modules/vue"), {
       recursive: true,
     });
     await fs.mkdir(path.join(ctx.brandsDir, ".cache"));
+    // 建立順序與字母順序相反;選單編號依賴這個排序
+    await fs.mkdir(path.join(ctx.brandsDir, "zeta"));
+    await fs.mkdir(path.join(ctx.brandsDir, "alpha"));
 
     expect((await listBrands(ctx.brandsDir)).map((t) => t.name)).toEqual([
+      "alpha",
       "base",
       "client",
+      "zeta",
     ]);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
+});
 
+describe("cli run", () => {
   it("互動詢問時輸入已結束 → 丟錯而不是無限重問", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     const input = new PassThrough();
     const output = new PassThrough();
     let printed = "";
@@ -404,8 +386,6 @@ describe("cli run", () => {
       }),
     ).rejects.toThrow("Input has ended");
     expect(printed.match(/Invalid option/g)).toBeNull();
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("無指令或 --help 印出用法", async () => {
@@ -414,7 +394,7 @@ describe("cli run", () => {
   });
 
   it("未知指令 / 不存在的品牌 / 空 build 皆丟錯", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     const base = ["--dir", ctx.brandsDir, "--env-file", ctx.envFile];
 
     await expect(runCli(["nope", ...base])).rejects.toThrow("Unknown command");
@@ -427,12 +407,10 @@ describe("cli run", () => {
     await expect(runCli(["build", "ghost", ...base])).rejects.toThrow(
       "Brand does not exist: ghost",
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("switch <brand>:非互動直接切換", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     const out = await runCli([
       "switch",
@@ -445,8 +423,6 @@ describe("cli run", () => {
 
     expect(out).toContain("Switched to brand client");
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("switch 未指定 --env-file:寫 Vite 實際會採用的那個 env 檔", async () => {
@@ -486,12 +462,10 @@ describe("cli run", () => {
     } finally {
       process.chdir(cwd);
     }
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("switch 互動選單:列出全部品牌,當前品牌標示且不可選", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     await fs.writeFile(ctx.envFile, "VITE_BRAND=base\n");
 
     // 當前是 base → 照列但選 1 被拒 → 改選 2(client)
@@ -504,12 +478,10 @@ describe("cli run", () => {
     expect(out).toContain("2) client");
     expect(out).toContain("That option cannot be chosen");
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("互動選單:無效編號要求重輸", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     const out = await runCli(
       ["switch", "--dir", ctx.brandsDir, "--env-file", ctx.envFile],
@@ -518,12 +490,10 @@ describe("cli run", () => {
 
     expect(out).toContain("Invalid option");
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("create <name> -f <from>:建立繼承品牌並提示 public", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     const out = await runCli([
       "create",
@@ -539,12 +509,10 @@ describe("cli run", () => {
     expect(out).toContain("Created brand client-b (source: base)");
     expect(out).toContain("neither copied nor inherited");
     expect(readBrandConfig(ctx.brandsDir, "client-b").extends).toBe("base");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("create 互動:名稱驗證失敗要求重輸,-i 走 isolate 模式", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     // "AB" 不合法(大寫、太短)→ 重輸 "client-c";來源選單選 2(client)
     const out = await runCli(
@@ -560,12 +528,10 @@ describe("cli run", () => {
     expect(
       readFileSync(path.join(ctx.brandsDir, "client-c/views/Home.vue"), "utf8"),
     ).toBe("base-home"); // extends 一層補檔
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("create 互動:標題直接 Enter 使用品牌名稱", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     await runCli(
       ["create", "--dir", ctx.brandsDir, "--env-file", ctx.envFile],
@@ -573,12 +539,10 @@ describe("cli run", () => {
     );
 
     expect(readBrandConfig(ctx.brandsDir, "client-d").title).toBe("client-d");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("create --title:指定頁面標題,指令列模式不詢問", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     const out = await runCli([
       "create",
@@ -598,12 +562,10 @@ describe("cli run", () => {
       title: "Client E",
       extends: "base",
     });
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("isolate:互動選單只列出有 extends 的品牌", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     const out = await runCli(
       ["isolate", "--dir", ctx.brandsDir, "--env-file", ctx.envFile],
@@ -614,19 +576,15 @@ describe("cli run", () => {
     expect(out).not.toContain("1) base");
     expect(out).toContain("Brand client is now standalone");
     expect(readBrandConfig(ctx.brandsDir, "client").extends).toBeUndefined();
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("isolate:沒有可獨立的品牌時丟錯", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     await isolateBrand(ctx, "client"); // 先把唯一有 extends 的獨立掉
 
     await expect(
       runCli(["isolate", "--dir", ctx.brandsDir, "--env-file", ctx.envFile]),
     ).rejects.toThrow("No brand to isolate");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
@@ -640,7 +598,8 @@ describe("路徑邊界", () => {
       "..",
       ".",
       "a/b",
-      "a\b",
+      "a\\b",
+      "..\\x",
       "/abs",
       "C:/x",
       "Client",
@@ -691,8 +650,6 @@ describe("路徑邊界", () => {
     expect(readFileSync(path.join(root, "src/keep.ts"), "utf8")).toBe(
       "precious",
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("build 擋下逃出專案根的 out-dir", async () => {
@@ -712,8 +669,6 @@ describe("路徑邊界", () => {
     } finally {
       process.chdir(cwd);
     }
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("create 的 positional 名稱不再繞過驗證,--from 同樣受檢", async () => {
@@ -728,12 +683,10 @@ describe("路徑邊界", () => {
     await expect(
       createBrand(ctx, "ok-name", "../../etc", false),
     ).rejects.toThrow("Invalid brand name");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("switch / isolate 的品牌名走同一道驗證", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     const base = ["--dir", ctx.brandsDir, "--env-file", ctx.envFile];
 
     await expect(runCli(["switch", "../x", ...base])).rejects.toThrow(
@@ -742,8 +695,6 @@ describe("路徑邊界", () => {
     await expect(runCli(["isolate", "../x", ...base])).rejects.toThrow(
       "Invalid brand name",
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("resolveOptions 擋下由 env 注入的逃逸品牌名", () => {
@@ -760,31 +711,35 @@ describe("build 的 envKey", () => {
   it("build 設定的是自訂 envKey 而非硬編的 VITE_BRAND", async () => {
     const { root, ctx } = await setup();
     delete process.env.BRAND;
+    // 斷言失敗也不能把 BRAND 留給同一個 worker 的其他測試
+    onTestFinished(() => {
+      delete process.env.BRAND;
+    });
 
     const cwd = process.cwd();
     process.chdir(root);
     try {
-      // tmpdir 沒有 index.html,vite build 必然失敗;此處只驗證失敗前已設對環境變數
-      await buildBrands({
-        brandsDir: ctx.brandsDir,
-        brands: ["base"],
-        outDir: "dist",
-        envKey: "BRAND",
-      }).catch(() => {});
+      // tmpdir 沒有 index.html,vite build 一定失敗(不會寫出 dist);
+      // 這裡只驗證失敗前已設對環境變數
+      await expect(
+        buildBrands({
+          brandsDir: ctx.brandsDir,
+          brands: ["base"],
+          outDir: "dist",
+          envKey: "BRAND",
+        }),
+      ).rejects.toThrow();
     } finally {
       process.chdir(cwd);
     }
 
     expect(process.env.BRAND).toBe("base");
-    delete process.env.BRAND;
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
 describe("switchBrand 就地替換", () => {
   it("保留註解、空行、順序與未加引號的 # 值", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     const original = [
       "# 品牌設定",
       "VITE_BRAND=base",
@@ -802,12 +757,10 @@ describe("switchBrand 就地替換", () => {
     expect(readFileSync(ctx.envFile, "utf8")).toBe(
       original.replace("VITE_BRAND=base", "VITE_BRAND=client"),
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("env 檔沒有該 key 時附加到結尾,不動既有內容", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     await fs.writeFile(ctx.envFile, "# 只有註解\nVITE_OTHER=keep\n");
 
     switchBrand(ctx, "client");
@@ -815,14 +768,12 @@ describe("switchBrand 就地替換", () => {
     expect(readFileSync(ctx.envFile, "utf8")).toBe(
       "# 只有註解\nVITE_OTHER=keep\nVITE_BRAND=client\n",
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
 describe("JSONC 註解遺失警告", () => {
   it("isolate 覆寫含註解的 config.jsonc 時提出警告", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     await fs.writeFile(
       path.join(ctx.brandsDir, "client/config.jsonc"),
       '// 客戶 A 專用\n{ "title": "Client", "extends": "base" }',
@@ -838,12 +789,10 @@ describe("JSONC 註解遺失警告", () => {
     ]);
 
     expect(out).toContain("comments");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("原本沒有註解時不發出警告", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     const out = await runCli([
       "isolate",
@@ -855,7 +804,5 @@ describe("JSONC 註解遺失警告", () => {
     ]);
 
     expect(out).not.toContain("comments");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });

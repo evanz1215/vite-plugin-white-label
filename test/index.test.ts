@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import fs from "fs/promises";
 import { existsSync, realpathSync } from "fs";
-import os from "os";
 import path from "path";
 import { normalizePath, resolveConfig } from "vite";
 import type { ConfigEnv, Plugin, UserConfig } from "vite";
 import { whiteLabel, type BrandOptions } from "../src";
+import { tempDir } from "./helpers";
 
 /** 模擬 Vite:依序執行各 plugin 的 config hook,回傳 plugin 名稱 → 該 hook 的回傳值 */
 const runConfigHooks = (
@@ -66,7 +66,7 @@ describe("whiteLabel", () => {
 
 describe("shadowReady", () => {
   it("createShadow 失敗時 tailwind 的等待被 reject;同一組 plugin 重新解析後可再成功", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-ready-"));
+    const root = await tempDir("vpt-ready-");
     await fs.mkdir(path.join(root, "occupied"));
     await fs.writeFile(path.join(root, "occupied/precious.txt"), "keep");
     await fs.mkdir(path.join(root, "brands/base"), { recursive: true });
@@ -94,14 +94,12 @@ describe("shadowReady", () => {
     const waitingAgain = (tailwind.configResolved as Function)();
     await (shadow.configResolved as Function)();
     await expect(waitingAgain).resolves.toBeUndefined();
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
 describe("自訂 envKey", () => {
   it("非 VITE_ 前綴的 envKey 也能從 env 檔讀到品牌", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-envkey-"));
+    const root = await tempDir("vpt-envkey-");
     await fs.writeFile(path.join(root, ".env.development"), "BRAND=client-a\n");
     // 品牌要有 public 目錄,shadow 才會回傳帶品牌名的 publicDir
     await fs.mkdir(path.join(root, "brands/client-a/public"), {
@@ -113,14 +111,12 @@ describe("自訂 envKey", () => {
     expect(runConfigHooks(plugins, { root }).shadow.publicDir).toBe(
       path.join(root, "brands/client-a/public"),
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
 describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", () => {
   const setup = async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-root-"));
+    const root = await tempDir("vpt-root-");
     for (const brand of ["base", "client-a", "client-b"]) {
       await fs.mkdir(path.join(root, "brands", brand, "public"), {
         recursive: true,
@@ -133,12 +129,11 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
       root,
       plugins: whiteLabel({ defaultBrand: "base" }),
       publicOf,
-      cleanup: () => fs.rm(root, { recursive: true, force: true }),
     };
   };
 
   it("相對路徑選項以 root 為基準;env 檔預設從 root 讀", async () => {
-    const { root, plugins, publicOf, cleanup } = await setup();
+    const { root, plugins, publicOf } = await setup();
     await fs.writeFile(
       path.join(root, ".env.development"),
       "VITE_BRAND=client-a\n",
@@ -149,12 +144,10 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
       path.join(root, ".runtime/brand"),
     );
     expect(hooks.shadow.publicDir).toBe(publicOf("client-a"));
-
-    await cleanup();
   });
 
   it("envDir:相對於 root 解析,設了就不讀 root 的 env 檔", async () => {
-    const { root, plugins, publicOf, cleanup } = await setup();
+    const { root, plugins, publicOf } = await setup();
     await fs.writeFile(
       path.join(root, ".env.development"),
       "VITE_BRAND=client-a\n",
@@ -173,12 +166,10 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
     expect(
       runConfigHooks(plugins, { root, envDir: false }).shadow.publicDir,
     ).toBe(publicOf("base"));
-
-    await cleanup();
   });
 
   it("mode 取 config hook 收到的最終值(含 --mode 與設定檔的 mode)", async () => {
-    const { root, plugins, publicOf, cleanup } = await setup();
+    const { root, plugins, publicOf } = await setup();
     await fs.writeFile(
       path.join(root, ".env.development"),
       "VITE_BRAND=client-a\n",
@@ -192,8 +183,6 @@ describe("root / envDir / mode 以 Vite 的設定為準,不看 process.cwd()", (
       runConfigHooks(plugins, { root }, { mode: "staging", command: "build" })
         .shadow.publicDir,
     ).toBe(publicOf("client-b"));
-
-    await cleanup();
   });
 });
 
@@ -201,9 +190,7 @@ describe("publicDir(經 Vite resolveConfig 實際解析)", () => {
   const setup = async () => {
     // Vite 會把使用者設定(或預設)的 publicDir 轉成真實路徑;Windows runner 的
     // os.tmpdir() 是 8.3 短檔名(RUNNER~1),期望值也得用真實路徑才比得起來
-    const root = realpathSync.native(
-      await fs.mkdtemp(path.join(os.tmpdir(), "vpt-public-")),
-    );
+    const root = realpathSync.native(await tempDir("vpt-public-"));
     await fs.mkdir(path.join(root, "brands/with-public/public"), {
       recursive: true,
     });
@@ -218,34 +205,30 @@ describe("publicDir(經 Vite resolveConfig 實際解析)", () => {
     return {
       publicDirOf,
       at,
-      cleanup: () => fs.rm(root, { recursive: true, force: true }),
     };
   };
 
   it("品牌有 public 目錄 → 接管,且優先於使用者設定", async () => {
-    const { publicDirOf, at, cleanup } = await setup();
+    const { publicDirOf, at } = await setup();
     expect(await publicDirOf("with-public")).toBe(
       at("brands/with-public/public"),
     );
     expect(await publicDirOf("with-public", { publicDir: "static" })).toBe(
       at("brands/with-public/public"),
     );
-    await cleanup();
   });
 
   it("品牌沒有 public 目錄 → 保留使用者設定,未設定則為 Vite 預設", async () => {
-    const { publicDirOf, at, cleanup } = await setup();
+    const { publicDirOf, at } = await setup();
     expect(await publicDirOf("no-public", { publicDir: "static" })).toBe(
       at("static"),
     );
     expect(await publicDirOf("no-public")).toBe(at("public"));
-    await cleanup();
   });
 
   it("品牌下的 public 是檔案而非目錄 → 不接管", async () => {
-    const { publicDirOf, at, cleanup } = await setup();
+    const { publicDirOf, at } = await setup();
     expect(await publicDirOf("file-public")).toBe(at("public"));
-    await cleanup();
   });
 });
 
@@ -253,7 +236,7 @@ describe("DEV 常數(經 Vite resolveConfig 實際解析)", () => {
   const user: UserConfig = { define: { DEV: '"mine"' } };
 
   it("預設注入 DEV = (mode === development),並蓋過使用者自己的 define.DEV", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-dev-"));
+    const root = await tempDir("vpt-dev-");
     // 未設定品牌時使用 "default",品牌目錄必須存在
     await fs.mkdir(path.join(root, "brands/default"), { recursive: true });
 
@@ -261,20 +244,16 @@ describe("DEV 常數(經 Vite resolveConfig 實際解析)", () => {
     expect(
       (await resolveIn(root, {}, { mode: "production" })).define?.DEV,
     ).toBe(false);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("defineDev: false 時不注入,使用者自己的 define.DEV 保留", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-dev-"));
+    const root = await tempDir("vpt-dev-");
     // 未設定品牌時使用 "default",品牌目錄必須存在
     await fs.mkdir(path.join(root, "brands/default"), { recursive: true });
 
     expect(
       (await resolveIn(root, { defineDev: false }, user)).define?.DEV,
     ).toBe('"mine"');
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
@@ -295,7 +274,7 @@ describe("vite preview(整組 plugin 停用)", () => {
     );
 
   it("品牌目錄不存在也能啟動,不建立 runtimeDir", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-preview-"));
+    const root = await tempDir("vpt-preview-");
 
     // 對照組:同樣的專案在 dev / build 會因為找不到品牌而停下來
     await expect(resolveIn(root, {})).rejects.toThrow(
@@ -307,12 +286,10 @@ describe("vite preview(整組 plugin 停用)", () => {
     // alias 與 DEV 也不注入:preview 不編譯任何原始碼
     expect(config.resolve.alias.some((a) => a.find === "@brand")).toBe(false);
     expect(config.define?.DEV).toBeUndefined();
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("不動既有的 runtimeDir 與 Tailwind preset(dev server 可能正在用)", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-preview-"));
+    const root = await tempDir("vpt-preview-");
     await fs.mkdir(path.join(root, "brands/base"), { recursive: true });
     await fs.mkdir(path.join(root, "brands/other"), { recursive: true });
     await fs.writeFile(path.join(root, "brands/base/only-base.txt"), "base");
@@ -334,7 +311,5 @@ describe("vite preview(整組 plugin 停用)", () => {
     expect(existsSync(path.join(runtime, "only-base.txt"))).toBe(true);
     expect(existsSync(path.join(runtime, "only-other.txt"))).toBe(false);
     expect(await fs.readFile(preset, "utf8")).toContain("base: true");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });

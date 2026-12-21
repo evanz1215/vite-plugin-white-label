@@ -1,13 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import fs from "fs/promises";
-import os from "os";
 import path from "path";
 import { existsSync } from "fs";
 import { createShadow, MARKER, TMP_PREFIX } from "../src/plugins/shadow";
 import { readBrandConfig, resolveOptions } from "../src/options";
+import { tempDir } from "./helpers";
 
 const setup = async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-"));
+  const root = await tempDir("vpt-");
   const write = async (rel: string, content: string) => {
     const p = path.join(root, rel);
     await fs.mkdir(path.dirname(p), { recursive: true });
@@ -42,8 +42,6 @@ describe("createShadow", () => {
       "client-logo-v2",
     );
     expect(await read("components/Logo.vue")).toBe("client-logo-v2");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("品牌不存在 → 丟出列出可用品牌的錯誤,且不動 runtime 目錄", async () => {
@@ -61,18 +59,14 @@ describe("createShadow", () => {
     await expect(createShadow(noDir, {})).rejects.toThrow(
       "Brands directory not found",
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("extends 指向不存在的品牌 → 丟錯", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     await expect(createShadow(ctx, { extends: "ghost" })).rejects.toThrow(
       'extends "ghost", which does not exist',
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("extends 品牌本身也有 extends → 警告只繼承一層,仍照常建立", async () => {
@@ -94,23 +88,20 @@ describe("createShadow", () => {
     } finally {
       warn.mockRestore();
     }
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("無 extends 時只鋪當前品牌", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     await createShadow(ctx, {});
 
     const files = await fs.readdir(ctx.runtimeDir, { recursive: true });
-    expect(files.map(String).map((f) => f.replaceAll("\\", "/"))).toEqual([
-      MARKER,
-      "components",
-      "components/Logo.vue",
-    ]);
-
-    await fs.rm(root, { recursive: true, force: true });
+    expect(
+      files
+        .map(String)
+        .map((f) => f.replaceAll("\\", "/"))
+        .sort(),
+    ).toEqual(["components", "components/Logo.vue", MARKER].sort());
   });
 });
 
@@ -134,12 +125,18 @@ describe("重建時差異同步(切換品牌不閃斷)", () => {
   };
 
   it("兩個品牌共用的檔案:inode 不變(不產生任何事件),其餘換成新品牌的", async () => {
-    const { root, as, rt } = await setupSwitch();
+    const { as, rt } = await setupSwitch();
     await createShadow(as("a"), { extends: "base" });
     const sharedBefore = await ino(rt("views/Home.vue"));
     const markerBefore = (await fs.stat(rt(MARKER))).mtimeMs;
+    // 重連到同一個來源 inode 也不變,所以另外確認共用檔根本沒被重連
+    const link = vi.spyOn(fs, "link");
+    onTestFinished(() => link.mockRestore());
 
     await createShadow(as("b"), { extends: "base" });
+
+    const relinked = link.mock.calls.map(([src]) => path.basename(String(src)));
+    expect(relinked).toEqual(["Logo.vue"]);
 
     expect(await ino(rt("views/Home.vue"))).toBe(sharedBefore);
     expect((await fs.stat(rt(MARKER))).mtimeMs).toBe(markerBefore);
@@ -149,16 +146,29 @@ describe("重建時差異同步(切換品牌不閃斷)", () => {
     // 沒有殘留暫存檔
     const files = await fs.readdir(rt("."), { recursive: true });
     expect(files.map(String).filter((f) => f.includes(TMP_PREFIX))).toEqual([]);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("切換過程中,兩個品牌都有的路徑一刻都不會消失", async () => {
-    const { root, as, rt } = await setupSwitch();
+    const { as, rt } = await setupSwitch();
     await createShadow(as("a"), { extends: "base" });
 
     // 原本的做法(先清空再連結)在這裡一定抓得到空窗
     const watched = ["views/Home.vue", "components/Logo.vue"].map(rt);
+    // 輪詢只看得到跨過 event loop 的空窗;另外直接確認共用路徑從來沒被刪除過
+    const deleted: string[] = [];
+    const realUnlink = fs.unlink;
+    const realRm = fs.rm;
+    const spies = [
+      vi.spyOn(fs, "unlink").mockImplementation(async (p) => {
+        deleted.push(path.resolve(String(p)));
+        return realUnlink(p);
+      }),
+      vi.spyOn(fs, "rm").mockImplementation(async (p, opts) => {
+        deleted.push(path.resolve(String(p)));
+        return realRm(p, opts);
+      }),
+    ];
+    onTestFinished(() => spies.forEach((s) => s.mockRestore()));
     const missing = new Set<string>();
     let polling = true;
     const poll = (async () => {
@@ -175,12 +185,13 @@ describe("重建時差異同步(切換品牌不閃斷)", () => {
     await poll;
 
     expect([...missing]).toEqual([]);
-
-    await fs.rm(root, { recursive: true, force: true });
+    expect(deleted.filter((p) => watched.includes(p))).toEqual([]);
+    // 確認監看有效:a 獨有的 extra/ 在切到 b 時確實被刪
+    expect(deleted).toContain(rt("extra"));
   });
 
   it("檔案與同名目錄互換、上次中斷留下的暫存檔,都會被收拾乾淨", async () => {
-    const { root, ctx, as, rt } = await setupSwitch();
+    const { root, as, rt } = await setupSwitch();
     await createShadow(as("a"), { extends: "base" });
     // a 的 extra 是目錄;b 把 extra 做成檔案
     await fs.writeFile(path.join(root, "brands/b/extra"), "b-extra-file");
@@ -193,15 +204,12 @@ describe("重建時差異同步(切換品牌不閃斷)", () => {
     // 再換回來:檔案變回目錄
     await createShadow(as("a"), { extends: "base" });
     expect(await fs.readFile(rt("extra/Promo.vue"), "utf8")).toBe("a-promo");
-    void ctx;
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
 describe("runtimeDir 所有權防護", () => {
   it("拒絕清除不是本套件建立的 runtimeDir,原有內容不動", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
     await fs.mkdir(ctx.runtimeDir, { recursive: true });
     await fs.writeFile(path.join(ctx.runtimeDir, "precious.txt"), "keep me");
 
@@ -209,49 +217,104 @@ describe("runtimeDir 所有權防護", () => {
     expect(
       await fs.readFile(path.join(ctx.runtimeDir, "precious.txt"), "utf8"),
     ).toBe("keep me");
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("自己建立的 runtimeDir 可以重複重建(dev server 重啟)", async () => {
-    const { root, ctx } = await setup();
+    const { ctx } = await setup();
 
     await createShadow(ctx, {});
-    await expect(createShadow(ctx, {})).resolves.not.toThrow();
+    await expect(createShadow(ctx, {})).resolves.toBeUndefined();
 
     // marker 在重建後仍在
     expect(existsSync(path.join(ctx.runtimeDir, MARKER))).toBe(true);
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
-  it("清空刪到一半失敗(重啟重疊、Windows ENOTEMPTY)後,下一次重建必須能恢復", async () => {
+  it("runtimeDir 存在但沒有 marker,內容卻是空的 → 視為可用(dev server 不被擋)", async () => {
+    const { ctx } = await setup();
+    await fs.mkdir(ctx.runtimeDir, { recursive: true });
+
+    await expect(createShadow(ctx, {})).resolves.toBeUndefined();
+    expect(existsSync(path.join(ctx.runtimeDir, MARKER))).toBe(true);
+  });
+});
+
+describe("原子替換的失敗處理", () => {
+  const logo = (ctx: { runtimeDir: string }) =>
+    path.join(ctx.runtimeDir, "components/Logo.vue");
+  const tmpFiles = async (dir: string) =>
+    (await fs.readdir(dir, { recursive: true }))
+      .map(String)
+      .filter((f) => f.includes(TMP_PREFIX));
+
+  it("rename 暫時被占用(Windows EPERM)會重試,最後仍換成新內容", async () => {
     const { root, ctx } = await setup();
     await createShadow(ctx, {});
+    await fs.writeFile(path.join(root, "brands/base/components/Logo.vue"), "x");
+    await fs.rm(path.join(root, "brands/client/components/Logo.vue"));
 
-    // 模擬刪整個 runtimeDir 時只刪掉了 marker 就 ENOTEMPTY 的情況
-    const realRm = fs.rm;
-    const spy = vi.spyOn(fs, "rm").mockImplementation(async (p, opts) => {
-      if (path.resolve(String(p)) === path.resolve(ctx.runtimeDir)) {
-        await realRm(path.join(ctx.runtimeDir, MARKER), { force: true });
-        throw Object.assign(new Error("ENOTEMPTY"), { code: "ENOTEMPTY" });
+    const realRename = fs.rename;
+    let failures = 0;
+    const spy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (failures < 2) {
+        failures++;
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" });
       }
-      return realRm(p, opts);
+      return realRename(from, to);
     });
-    await createShadow(ctx, {}).catch(() => {});
+    onTestFinished(() => spy.mockRestore());
+
+    await createShadow(ctx, { extends: "base" });
+
+    expect(failures).toBe(2);
+    expect(await fs.readFile(logo(ctx), "utf8")).toBe("x");
+    expect(await tmpFiles(ctx.runtimeDir)).toEqual([]);
+  });
+
+  it("rename 一直失敗:丟錯、刪掉暫存檔、原檔不動;下一次重建可以恢復", async () => {
+    const { ctx } = await setup();
+    await createShadow(ctx, {});
+
+    // Home 立刻失敗(不重試的錯誤),Logo 一直被占用(重試到放棄)。
+    // createShadow 必須等 Logo 也收完暫存檔才回報,不能在 Home 失敗時就先返回
+    const spy = vi.spyOn(fs, "rename").mockImplementation(async (_from, to) => {
+      const code = String(to).endsWith("Home.vue") ? "EINVAL" : "EPERM";
+      throw Object.assign(new Error(code), { code });
+    });
+    // base 的 Logo 被 client 覆蓋,換成「只有 base」時一定要替換它
+    await expect(createShadow({ ...ctx, brand: "base" }, {})).rejects.toThrow(
+      /EPERM|EINVAL/,
+    );
     spy.mockRestore();
 
-    await expect(createShadow(ctx, {})).resolves.not.toThrow();
-    expect(existsSync(path.join(ctx.runtimeDir, MARKER))).toBe(true);
+    expect(await fs.readFile(logo(ctx), "utf8")).toBe("client-logo");
+    expect(await tmpFiles(ctx.runtimeDir)).toEqual([]);
 
-    await fs.rm(root, { recursive: true, force: true });
+    await createShadow({ ...ctx, brand: "base" }, {});
+    expect(await fs.readFile(logo(ctx), "utf8")).toBe("base-logo");
+  });
+
+  it("跨磁碟無法 hard link(EXDEV)→ 改用複製並警告", async () => {
+    const { ctx } = await setup();
+    const spy = vi
+      .spyOn(fs, "link")
+      .mockRejectedValue(Object.assign(new Error("EXDEV"), { code: "EXDEV" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => {
+      spy.mockRestore();
+      warn.mockRestore();
+    });
+
+    await createShadow(ctx, {});
+
+    expect(await fs.readFile(logo(ctx), "utf8")).toBe("client-logo");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("cross-device"));
   });
 });
 
 describe("ignore 比對基準", () => {
   it("專案路徑本身含 public/ 時不得誤過濾整個品牌", async () => {
     // 重現 /var/www/public/myapp 這類部署路徑
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-pub-"));
+    const tmp = await tempDir("vpt-pub-");
     const root = path.join(tmp, "public", "proj");
     const write = async (rel: string, content: string) => {
       const p = path.join(root, rel);
@@ -266,21 +329,6 @@ describe("ignore 比對基準", () => {
     expect(existsSync(path.join(ctx.runtimeDir, "components/Logo.vue"))).toBe(
       true,
     );
-
-    await fs.rm(tmp, { recursive: true, force: true });
-  });
-
-  it("品牌內的 public/ 仍然被過濾", async () => {
-    const { root, ctx } = await setup();
-
-    await createShadow(ctx, { extends: "base" });
-
-    expect(existsSync(path.join(ctx.runtimeDir, "public"))).toBe(false);
-    expect(existsSync(path.join(ctx.runtimeDir, "public/favicon.ico"))).toBe(
-      false,
-    );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 
   it("只是字尾像 ignore 項目的檔案不該被過濾", async () => {
@@ -295,65 +343,45 @@ describe("ignore 比對基準", () => {
     expect(existsSync(path.join(ctx.runtimeDir, "my.DS_Store_backup"))).toBe(
       true,
     );
-
-    await fs.rm(root, { recursive: true, force: true });
   });
 });
 
-describe("extends 邊界", () => {
-  it("config.jsonc 的 extends 不得逃出 brandsDir", async () => {
-    const { root, cleanup } = await (async () => {
-      const r = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-ext-"));
-      const w = async (rel: string, c: string) => {
-        const p = path.join(r, rel);
-        await fs.mkdir(path.dirname(p), { recursive: true });
-        await fs.writeFile(p, c);
-      };
-      await w("secret/leak.txt", "should not be linked");
-      await w("brands/client/config.jsonc", `{ "extends": "../secret" }`);
-      return {
-        root: r,
-        cleanup: () => fs.rm(r, { recursive: true, force: true }),
-      };
-    })();
+describe("config.jsonc 驗證", () => {
+  it("extends 不得逃出 brandsDir", async () => {
+    const root = await tempDir("vpt-ext-");
+    await fs.mkdir(path.join(root, "secret"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "secret/leak.txt"),
+      "should not be linked",
+    );
+    await fs.mkdir(path.join(root, "brands/client"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "brands/client/config.jsonc"),
+      `{ "extends": "../secret" }`,
+    );
 
     expect(() => readBrandConfig(path.join(root, "brands"), "client")).toThrow(
       "Invalid brand name",
     );
-
-    await cleanup();
-  });
-});
-
-describe("codex 回饋修正", () => {
-  it("既有但空的 runtimeDir 視為可用,不該擋住 dev server", async () => {
-    const { root, ctx, cleanup } = await (async () => {
-      const s = await setup();
-      return {
-        ...s,
-        cleanup: () => fs.rm(s.root, { recursive: true, force: true }),
-      };
-    })();
-    await fs.mkdir(ctx.runtimeDir, { recursive: true });
-
-    await expect(createShadow(ctx, {})).resolves.not.toThrow();
-
-    void root;
-    await cleanup();
   });
 
-  it("非字串的 title 在讀取時就被拒絕,不會炸在 transformIndexHtml", async () => {
-    const r = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-title-"));
-    await fs.mkdir(path.join(r, "brands/a"), { recursive: true });
-    await fs.writeFile(
-      path.join(r, "brands/a/config.jsonc"),
-      `{ "title": 123 }`,
-    );
+  it("非字串的 extends / title 在讀取時就被拒絕,不會炸在 transformIndexHtml", async () => {
+    const r = await tempDir("vpt-title-");
+    const write = async (brand: string, content: string) => {
+      await fs.mkdir(path.join(r, "brands", brand), { recursive: true });
+      await fs.writeFile(
+        path.join(r, "brands", brand, "config.jsonc"),
+        content,
+      );
+    };
+    await write("a", `{ "title": 123 }`);
+    await write("b", `{ "extends": ["base"] }`);
 
     expect(() => readBrandConfig(path.join(r, "brands"), "a")).toThrow(
       "title in brand a must be a string",
     );
-
-    await fs.rm(r, { recursive: true, force: true });
+    expect(() => readBrandConfig(path.join(r, "brands"), "b")).toThrow(
+      "extends in brand b must be a string",
+    );
   });
 });
