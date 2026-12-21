@@ -1,24 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+**Breaking**
+
+- **Each brand has its own runtime directory.** Brand files are composed into `.runtime/<brand>/brand` (was `.runtime/brand`) and the public directory into `.runtime/<brand>/public`. Starting one brand no longer replaces another brand's files, so different brands can build at the same time as separate `vite build` processes, and a dev server keeps its files while another brand is built. What changes for a project:
+  - `runtimeDir` now names the directory that holds every brand's directory (default `./.runtime`, was `./.runtime/brand`). A `runtimeDir` that still points at the old brand directory stops the plugin with an error
+  - `publicRuntimeDir` is removed; passing it is an error
+  - A CSS `@import` or `@source` that points into the runtime directory by path (`@source "../.runtime/brand"`) stops the build with an error naming the file. Use `@brand` instead; `vite-brand migrate` rewrites these
+  - The old `.runtime/brand` and `.runtime/public` are deleted the first time the plugin starts, and so is the directory of any brand that no longer exists
+  - The hashes in the output file names change once, because the module paths changed
+  - Projects that only use the `@brand` aliases with default options need no change. See "Migrating to per-brand runtime directories" in the README
+- A brand with its own `public/` no longer hides the project's `public/`: files the brand lacks now come from the project (and from the brands it inherits from). Set `"public": "replace"` in the brand's `config.jsonc`, or `public: "replace"` in the plugin options, to keep the old behaviour. Vite's `publicDir` now always points at the composed directory, `.runtime/<brand>/public`; the `publicDir` in your vite config becomes the project layer
+- All CLI output (help, prompts, menus, results) and every error and warning the plugin and CLI raise are now in English; they were Chinese only. Scripts that match the old Chinese messages need updating
 
 **Added**
 
 - `extends` can be several levels deep: a brand may extend a brand that itself extends another (`premium` → `client-a` → `base`). For each file the nearest brand that has it wins, and the same order applies to `public/` files, the `title`, the values in `virtual:white-label` and the Tailwind v3 preset. Hot updates follow the whole chain. Before, only one level was resolved and the plugin warned about the rest. A chain can be at most 10 levels deep
-- `virtual:white-label` has `brand.chain`: the brand followed by every brand it inherits from, nearest first. `brand.extends` is unchanged (the brand it extends directly). `vite-brand list --json` has the same `chain` field, and `vite-brand list` prints the whole chain
 - Nuxt module: `modules: ["vite-plugin-white-label/nuxt"]`, with the plugin's options under `whiteLabel`. It registers the plugin with paths resolved against the project root (so `brands/` and `.runtime/` sit there, not in Nuxt 4's `app/`), gives Nuxt the `@brand` aliases and the client types for its generated tsconfig, and hands Nitro the merged public directory in place of the project's `public/`. Brand `public/` files are now in the output of `nuxt build` and `nuxt generate`, which they were not when the plugin was added to `vite.plugins` by hand
 - `vite-brand dev <brands..>` (or `--all`) starts one dev server per brand, all at the same time, without reading or changing the env file. `--port <n>` is the first brand's port (default 5173) and each next brand gets the next one. Every output line is prefixed with its brand, the addresses are listed once every server is up, and Ctrl+C stops them all. With more than one brand, each server keeps Vite's pre-bundled dependencies in `<cacheDir>/<brand>`: servers sharing one cache directory replace each other's files while starting (on Windows this fails with `EPERM`). With the Tailwind v3 `tailwind` option only one brand can be started at a time
 - `vite-brand build --concurrency <n|auto>` builds several brands at the same time, each in its own process. The output of each brand is printed as one block; when a brand fails, running builds finish, no further brand starts, and the command names the failed brands. The default stays one brand at a time. With the Tailwind v3 `tailwind` option a parallel build stops with an error, because the preset file is shared by every brand
 - `vite-brand migrate` updates a project written for the single runtime directory: it rewrites CSS `@import` / `@source` and JS imports that point into the old directory to the `@brand` alias, deletes the old runtime directories, and lists every other line that still mentions the old path. `--dry-run` only reports; `--runtime-dir` names an old `runtimeDir` other than `./.runtime/brand`
-- Tailwind v4's `@source` accepts the plugin's aliases: write `@source "@brand";` instead of a relative path into the runtime directory (`@source "../.runtime/brand";`). Tailwind resolves `@source` itself and ignores Vite aliases, where an alias fails silently: the build succeeds and the brand's classes are simply missing. The plugin now replaces the alias with the real path before Tailwind reads the CSS, for `@brand`, `@brand-components`, `@brand-router`, `@brand-assets` and your own `aliases`, with or without a subpath, wherever `whiteLabel()` sits in `plugins`. `@import "@brand/tailwind.css";` already works without help. Relative paths keep working
+- Tailwind v4's `@source` accepts the plugin's aliases: write `@source "@brand";` instead of a relative path into the runtime directory (`@source "../.runtime/brand";`). Tailwind resolves `@source` itself and ignores Vite aliases, where an alias fails silently: the build succeeds and the brand's classes are simply missing. The plugin now replaces the alias with the real path before Tailwind reads the CSS, for `@brand`, `@brand-components`, `@brand-router`, `@brand-assets` and your own `aliases`, with or without a subpath, wherever `whiteLabel()` sits in `plugins`. `@import "@brand/tailwind.css";` already works without help.
 - `public/` is merged file by file like the other brand files: the brand's `public`, then the `public` of each brand it inherits from, then the project's own public directory. Shared files can stay in the project's `public/`, and a brand only adds the files it changes. Changes in any layer apply in dev without a restart
 - `public` (`"merge"`, `"brand"` or `"replace"`) and `publicExclude` (globs) choose which public files a brand gets. Set them in the plugin options for every brand and override them in a brand's `config.jsonc`.
-- `vite-brand list`: lists the brands, what each extends and which one is active. `--json` prints them as JSON for scripts
+- `vite-brand list`: lists the brands, the chain each inherits from and which one is active. `--json` prints them as JSON for scripts
 - `vite-brand check`: validates every brand and reports all problems at once. Errors (exit code 1): `config.jsonc` that does not parse, a non-string `title` or `extends`, `extends` pointing at a missing brand or at itself, `extends` that loops back or is more than 10 levels deep, an active brand that does not exist. Warnings: both `config.jsonc` and `config.json`, directories whose names are not valid brand names
 - `vite-brand build --all` builds every brand; `--mode <mode>` passes Vite's mode to each build
 - A `config.jsonc` that does not parse now names its brand in the error (`Invalid config.jsonc in brand <name>: ...`), and a config that is not an object (an array, a number) is rejected
-- `virtual:white-label` module: `import brand from "virtual:white-label"` gives the brand the plugin is using (`name`, `extends`, `title`) and `config`, the brand's `config.jsonc` merged with the configs of the brands it inherits from (shallow, the brand's own keys win). `name` is right even when the brand came from `defaultBrand` or a custom `envKey`, where `import.meta.env.VITE_BRAND` is `undefined`. Editing a `config.jsonc` on the dev server reloads the page with the new values
+- `virtual:white-label` module: `import brand from "virtual:white-label"` gives the brand the plugin is using (`name`, `extends`, `chain`, `title`) and `config`, the brand's `config.jsonc` merged with the configs of the brands it inherits from (shallow, the brand's own keys win). `name` is right even when the brand came from `defaultBrand` or a custom `envKey`, where `import.meta.env.VITE_BRAND` is `undefined`. `chain` is the brand followed by every brand it inherits from, nearest first. Editing a `config.jsonc` on the dev server reloads the page with the new values
 - `vite-plugin-white-label/client` types: add it to `compilerOptions.types` to type `virtual:white-label` and the `DEV` constant. Remove your own `declare const DEV: boolean` when you add it. Augment `WhiteLabelBrandConfig` to type your own config keys
+
+**Changed**
+
+- An `extends` that loops back (`a` → `b` → `a`, or a brand that extends itself) now stops the plugin with an error that lists the chain. Before, a brand extending itself only produced a warning
+- `vite-brand create --from <brand>` always creates a thin brand that extends the source, also when the source has an `extends` of its own. Before, it copied the source's files and extended the source's parent, because only one level was resolved
+- `vite-brand isolate`, and `create --isolate`, copy the files of every brand in the chain, and write the inherited `config.jsonc` values (the title, your own keys) into the brand's own `config.jsonc`. Before, an isolated brand lost the title and the keys it had inherited
+- The generated `tsconfig.brand-<name>.json` lists every brand in the chain in its `paths`, nearest first
+- `vite-brand build` builds a brand named more than once only once
+- `vite-brand isolate` and `vite-brand create --isolate` also copy the inherited brands' `public/`, unless the brand sets `"public": "replace"`. `vite-brand create` no longer warns that `public/` is not inherited
+- `vite-brand create` resolves the tsconfig (`extends` chains, package configs, `extends` arrays, `${configDir}`) itself instead of through TypeScript's API, so it works with any TypeScript version. `typescript` is no longer an optional peer dependency. The generated `tsconfig.brand-<name>.json` is unchanged: a test compares the resolved values with TypeScript's own for the same tsconfig files
+- Built with tsdown instead of tsup. The published files keep their names and exports
+- HMR filtering moved from `handleHotUpdate` to Vite's `hotUpdate` hook (Vite 6+), which also sees deletions. Vite's own handling of runtime-file deletions is suppressed, since the old server would otherwise ask the browser to refetch modules during a brand switch. When a brand file with no fallback is deleted and a loaded page uses it, the plugin triggers a full reload instead
 
 **Fixed**
 
@@ -32,27 +55,6 @@
 - The Tailwind v3 preset is only rewritten when its content changes, so a brand switch no longer makes Tailwind reload its config for nothing
 - `vite-brand create` failed after creating the brand when the project had TypeScript 7 installed (`ts?.getParsedCommandLineOfConfigFile is not a function`): TypeScript 7 no longer ships the JavaScript compiler API it used to read the tsconfig. It also failed when a `paths` entry in the tsconfig was not an array (`targets.map is not a function`); such entries are now skipped
 - CommonJS consumers got ESM type declarations: `exports` had one `types` entry for both conditions, so `require("vite-plugin-white-label")` resolved to `index.d.ts`, which TypeScript reads as ESM in a `"type": "module"` package (TypeScript's "masquerading as ESM" problem). `require` now resolves to `index.d.cts`. `./package.json` is also exported, and the package is marked `"sideEffects": false`
-
-**Changed**
-
-- An `extends` that loops back (`a` → `b` → `a`, or a brand that extends itself) now stops the plugin with an error that lists the chain. Before, a brand extending itself only produced a warning
-- `vite-brand create --from <brand>` always creates a thin brand that extends the source, also when the source has an `extends` of its own. Before, it copied the source's files and extended the source's parent, because only one level was resolved
-- `vite-brand isolate`, and `create --isolate`, copy the files of every brand in the chain, and write the inherited `config.jsonc` values (the title, your own keys) into the brand's own `config.jsonc`. Before, an isolated brand lost the title and the keys it had inherited
-- The generated `tsconfig.brand-<name>.json` lists every brand in the chain in its `paths`, nearest first
-- `vite-brand build` builds a brand named more than once only once
-- **Breaking: each brand has its own runtime directory.** Brand files are composed into `.runtime/<brand>/brand` (was `.runtime/brand`) and the public directory into `.runtime/<brand>/public`. Starting one brand no longer replaces another brand's files, so different brands can build at the same time as separate `vite build` processes, and a dev server keeps its files while another brand is built. What changes for a project:
-  - `runtimeDir` now names the directory that holds every brand's directory (default `./.runtime`, was `./.runtime/brand`). A `runtimeDir` that still points at the old brand directory stops the plugin with an error
-  - `publicRuntimeDir` is removed; passing it is an error
-  - A CSS `@import` or `@source` that points into the runtime directory by path (`@source "../.runtime/brand"`) stops the build with an error naming the file. Use `@brand` instead; `vite-brand migrate` rewrites these
-  - The old `.runtime/brand` and `.runtime/public` are deleted the first time the plugin starts, and so is the directory of any brand that no longer exists
-  - The hashes in the output file names change once, because the module paths changed
-  - Projects that only use the `@brand` aliases with default options need no change. See "Migrating to per-brand runtime directories" in the README
-- A brand with its own `public/` no longer hides the project's `public/`: files the brand lacks now come from the project (and from the `extends` brand). Set `"public": "replace"` in the brand's `config.jsonc`, or `public: "replace"` in the plugin options, to keep the old behaviour. Vite's `publicDir` now always points at the composed directory, `.runtime/<brand>/public`; the `publicDir` in your vite config becomes the project layer
-- `vite-brand isolate` and `vite-brand create --isolate` also copy the `extends` brand's `public/`, unless the brand sets `"public": "replace"`. `vite-brand create` no longer warns that `public/` is not inherited
-- `vite-brand create` resolves the tsconfig (`extends` chains, package configs, `extends` arrays, `${configDir}`) itself instead of through TypeScript's API, so it works with any TypeScript version. `typescript` is no longer an optional peer dependency. The generated `tsconfig.brand-<name>.json` is unchanged: a test compares the resolved values with TypeScript's own for the same tsconfig files
-- Built with tsdown instead of tsup. The published files keep their names and exports
-- HMR filtering moved from `handleHotUpdate` to Vite's `hotUpdate` hook (Vite 6+), which also sees deletions. Vite's own handling of runtime-file deletions is suppressed, since the old server would otherwise ask the browser to refetch modules during a brand switch. When a brand file with no fallback is deleted and a loaded page uses it, the plugin triggers a full reload instead
-- All CLI output (help, prompts, menus, results) and every error and warning the plugin and CLI raise are now in English; they were Chinese only. Scripts that match the old Chinese messages need updating
 
 ## 0.2.1
 
