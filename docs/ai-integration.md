@@ -18,6 +18,8 @@ Stop and ask the human before going further if the project already switches look
 2. In `vite.config.*`, keep the existing `defineConfig` and add `whiteLabel()` to `plugins`. Pass `{ defineDev: false }` when the project already defines `DEV` (the plugin's `DEV` would override it).
 3. Add `"brand": "vite-brand"` to `scripts`. When the Vite config sets `envDir`, add `--env-file <envDir>/.env.development.local` (the path relative to the app dir): the plugin reads env files from `envDir`, but the CLI resolves its env file from the current directory, so without the flag `switch` writes a file Vite never reads.
 
+**Nuxt projects**: there is no `vite.config.*`. Instead of item 2, add `"vite-plugin-white-label/nuxt"` to `modules` in `nuxt.config.ts` and put the options under `whiteLabel`; the script in item 3 is `"brand": "vite-brand --env-file .env"`. `brands/` and `.runtime/` go in the project root, and `vite-brand build` and `vite-brand dev` do not apply. See "Nuxt" in the README.
+
 **Done when** the dev server starts without config errors and `<pkg-manager> brand --help` prints the CLI usage.
 
 ## 3. Create the base brand
