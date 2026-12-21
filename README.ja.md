@@ -371,19 +371,21 @@ v4 のテーマ設定は CSS ファイルそのものなので、シャドウデ
 
 (ここでの `@theme` は Tailwind v4 独自の CSS at-rule であり、本プラグインのブランド概念とは無関係です。構文としては Tailwind によって解釈されます。)
 
-ルート CSS は runtime ディレクトリ内のファイルを相対パスで import します(`@import` は Tailwind が解決するため、alias ではなく相対パスを使用してください)。
+ルート CSS は `@brand` alias で現在のブランドを参照します。
 
 ```css
 /* src/style.css */
 @import "tailwindcss" source(none);
-@import "../.runtime/brand/tailwind.css";
+@import "@brand/tailwind.css";
 
 /* アプリのソースと現在のブランドだけをスキャン */
 @source "../src";
-@source "../.runtime/brand";
+@source "@brand";
 ```
 
-`source(none)` は Tailwind の自動検出を無効にします。自動検出は `brands/` 配下のすべてのブランドをスキャンするため、各ブランドの CSS に他ブランドのクラスも含まれてしまいます。`@source` で runtime ディレクトリを指定すると現在のブランドだけがスキャンされ(Tailwind は gitignore されたディレクトリを明示的に指定された場合のみスキャンします)、ブランドファイルに追加したクラスも HMR で反映されます。
+`source(none)` は Tailwind の自動検出を無効にします。自動検出は `brands/` 配下のすべてのブランドをスキャンするため、各ブランドの CSS に他ブランドのクラスも含まれてしまいます。`@source "@brand"` なら現在のブランドだけがスキャンされ、ブランドファイルに追加したクラスも HMR で反映されます。
+
+`@source` は Tailwind 自身が解決し、Vite の alias を認識しません。そのためプラグインが、Tailwind が CSS を読む前に alias を実際のパスへ置き換えます。`@brand`、`@brand-components`、`@brand-router`、`@brand-assets`、および `aliases` で渡した alias が対象で、サブパス付き(`@source "@brand/views"`)でも使えます。`plugins` 内での `whiteLabel()` の位置は問いません。`@import` は対応不要です:Tailwind の Vite プラグインは `@import` を Vite の alias 経由で解決します。
 
 クライアントブランドで配色を変えたい場合は、独自の `tailwind.css` を配置すれば上書きされます。配置しなければ `extends` 先のブランドのファイルを自動的に引き継ぎます。トークンの編集も同様に HMR で即座に反映されます。注意:ベースブランドには必ずこのファイルが必要です(import 先が存在している必要があるため)。
 
@@ -495,7 +497,7 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 - ブランドパッケージには、ブランドファイルが import する依存を自身で宣言してください(例:`vue`、`vue-router` を `peerDependencies` と `devDependencies` の両方に)。ビルドには不要です。ハードリンクは各アプリの `.runtime/` 配下にあり、import はアプリから解決されるためです。ただし `tsc` / `vue-tsc` はファイルを元の場所で検査するので、pnpm の厳格な構成ではアプリの `node_modules` が見えません(`Cannot find module 'vue-router'`)。
 - tsconfig の `paths` は共有ディレクトリを指すようにします(`"@brand/*": ["../../packages/brands/base/*"]`)。`create` が `tsconfig.brand-<name>.json` を生成するのは実行したアプリだけです。他のアプリで新しいブランドを型チェックするには、それぞれに用意してください。
-- Tailwind v4 の設定は変更不要です。`@source "../.runtime/brand"` はアプリ自身のランタイムディレクトリを指します。
+- Tailwind v4 の設定は変更不要です。`@source "@brand"` はアプリ自身のランタイムディレクトリに解決されます。
 - ハードリンクのため、ブランドパッケージと各アプリは同じパーティションに置く必要があります。1つのリポジトリ内であれば通常は満たされます。
 
 異なるアプリは並列にビルドできます。**同じ**アプリの複数ブランドは `runtimeDir` を共有するため並列にはできません。タスクランナー(Turborepo、Nx、`pnpm -r --parallel`)で並列タスクに分けず、`vite-brand build a b c`(順次)でビルドしてください。

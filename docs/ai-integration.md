@@ -39,7 +39,7 @@ Add the runtime directory to the `.gitignore` that git actually applies to the a
 2. Change its imports to the alias: `@brand-components/HeaderLogo.vue`.
 3. For a second brand, run `<pkg-manager> brand create <name> --from default` and put only the files that differ under `brands/<name>/`.
 
-Brand files are compiled through the shadow directory, so the project's other aliases (`@/...`) work inside them. A CSS tool that scans source globs (Tailwind v3 `content`) needs `brands/**` added; UnoCSS scanning the module graph picks brand files up without changes. With Tailwind v4, use `@import "tailwindcss" source(none);` plus `@source` for the app and the runtime directory (see the README's Tailwind v4 section), so each brand's CSS holds only its own classes.
+Brand files are compiled through the shadow directory, so the project's other aliases (`@/...`) work inside them. A CSS tool that scans source globs (Tailwind v3 `content`) needs `brands/**` added; UnoCSS scanning the module graph picks brand files up without changes. With Tailwind v4, use `@import "tailwindcss" source(none);` plus `@source "../src";` and `@source "@brand";` (see the README's Tailwind v4 section), so each brand's CSS holds only its own classes. Write the alias, not a path into `.runtime/`.
 
 **Done when** each brand renders its own version of the file in dev after `<pkg-manager> brand switch <name>` and a dev-server restart.
 

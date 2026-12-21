@@ -371,19 +371,21 @@ v4's theme configuration is just a CSS file, so the shadow directory and inherit
 
 (The `@theme` here is Tailwind v4's own CSS at-rule, unrelated to this plugin's brand concept — it's parsed by Tailwind.)
 
-The root CSS imports the runtime directory's copy using a relative path (`@import` is resolved by Tailwind, so use a relative path, not an alias):
+The root CSS refers to the active brand through the `@brand` alias:
 
 ```css
 /* src/style.css */
 @import "tailwindcss" source(none);
-@import "../.runtime/brand/tailwind.css";
+@import "@brand/tailwind.css";
 
 /* scan the app and the active brand only */
 @source "../src";
-@source "../.runtime/brand";
+@source "@brand";
 ```
 
-`source(none)` turns off Tailwind's automatic source detection, which would scan every brand under `brands/` and put all their classes into each brand's CSS. Listing the runtime directory with `@source` scans just the active brand (Tailwind skips gitignored directories unless they are listed explicitly), and new classes in brand files still hot-reload.
+`source(none)` turns off Tailwind's automatic source detection, which would scan every brand under `brands/` and put all their classes into each brand's CSS. `@source "@brand"` scans just the active brand, and new classes in brand files still hot-reload.
+
+Tailwind resolves `@source` itself and knows nothing about Vite aliases, so the plugin replaces the alias with the real path before Tailwind reads the CSS. This works for `@brand`, `@brand-components`, `@brand-router`, `@brand-assets` and the aliases you pass in `aliases`, with or without a subpath (`@source "@brand/views"`), wherever `whiteLabel()` sits in `plugins`. `@import` needs no help: Tailwind's Vite plugin already resolves it through Vite's aliases.
 
 A client brand that wants different colors just ships its own `tailwind.css` to override; if it doesn't, it automatically falls back to the `extends` brand's file. Editing tokens is hot-reloaded the same way. Note: the base brand must have this file (the import target must exist).
 
@@ -495,7 +497,7 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 - Give the brands package its own dependencies for what the brand files import, e.g. `vue` and `vue-router` as `peerDependencies` plus `devDependencies`. The build doesn't need them, because the hard links live under each app's `.runtime/` and imports resolve from the app. `tsc` / `vue-tsc` check the files where they are, though, and pnpm's strict layout hides the app's `node_modules` from them (`Cannot find module 'vue-router'`).
 - Point the tsconfig `paths` at the shared directory (`"@brand/*": ["../../packages/brands/base/*"]`). `create` writes `tsconfig.brand-<name>.json` only into the app it ran in; another app that type-checks the new brand needs its own copy.
-- The Tailwind v4 setup is unchanged: `@source "../.runtime/brand"` points at the app's own runtime directory.
+- The Tailwind v4 setup is unchanged: `@source "@brand"` resolves to the app's own runtime directory.
 - The brands package and the apps must be on the same partition for hard links, which holds inside one repository.
 
 Different apps can build in parallel. Brands of the **same** app cannot, since they share one `runtimeDir`: build them with `vite-brand build a b c` (sequential), not as parallel tasks in a task runner (Turborepo, Nx, `pnpm -r --parallel`).

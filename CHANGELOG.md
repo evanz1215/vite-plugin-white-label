@@ -4,6 +4,7 @@
 
 **Added**
 
+- Tailwind v4's `@source` accepts the plugin's aliases: write `@source "@brand";` instead of a relative path into the runtime directory (`@source "../.runtime/brand";`). Tailwind resolves `@source` itself and ignores Vite aliases, where an alias fails silently: the build succeeds and the brand's classes are simply missing. The plugin now replaces the alias with the real path before Tailwind reads the CSS, for `@brand`, `@brand-components`, `@brand-router`, `@brand-assets` and your own `aliases`, with or without a subpath, wherever `whiteLabel()` sits in `plugins`. `@import "@brand/tailwind.css";` already works without help. Relative paths keep working
 - `public/` is merged file by file like the other brand files: the brand's `public`, then the `extends` brand's, then the project's own public directory. Shared files can stay in the project's `public/`, and a brand only adds the files it changes. Changes in any layer apply in dev without a restart
 - `public` (`"merge"`, `"brand"` or `"replace"`) and `publicExclude` (globs) choose which public files a brand gets. Set them in the plugin options for every brand and override them in a brand's `config.jsonc`. `publicRuntimeDir` sets where the merged directory lives (default `./.runtime/public`)
 - `vite-brand list`: lists the brands, what each extends and which one is active. `--json` prints them as JSON for scripts
