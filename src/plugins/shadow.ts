@@ -1,5 +1,5 @@
 import fs from "fs/promises";
-import { existsSync, readdirSync, statSync } from "fs";
+import { existsSync, readdirSync, statSync, type BigIntStats } from "fs";
 import path from "path";
 import type { Plugin } from "vite";
 import type { ResolvedBrandOptions, BrandConfig } from "../types";
@@ -19,9 +19,16 @@ import {
 
 /**
  * shadow 目錄的所有權標記。runtimeDir 是使用者可設定的選項,而 createShadow
- * 會整個清空它 —— 誤設成 "./src" 就等於刪光原始碼。有此標記才視為本套件所建。
+ * 會刪掉其中不屬於當前品牌的一切 —— 誤設成 "./src" 就等於刪光原始碼。
+ * 有此標記才視為本套件所建。
  */
 export const MARKER = ".vite-plugin-white-label";
+
+/**
+ * 替換檔案時的暫存檔前綴。暫存檔放在目的檔同一個目錄:rename 只有在同一個
+ * 檔案系統內才是原子的。重建時沒被用到的暫存檔(行程中斷留下的)會被當成多餘檔案清掉。
+ */
+export const TMP_PREFIX = ".wl-tmp-";
 
 /** title 會被塞進 index.html,插入前先跳脫;來源雖是本機 config.jsonc,仍不該原樣注入標記 */
 const escapeHtml = (s: string) =>
@@ -32,59 +39,126 @@ const escapeHtml = (s: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;"); // 單引號屬性 content='…' 同樣要擋
 
-/** 清空並重建 runtimeDir;拒絕動不是自己建立的目錄 */
-const clearRuntimeDir = async (runtimeDir: string) => {
+/**
+ * 確認 runtimeDir 可以由本套件管理,並放上 marker;拒絕動不是自己建立的目錄。
+ * marker 已存在就不再寫:每寫一次都是一個檔案事件。
+ */
+const claimRuntimeDir = async (runtimeDir: string) => {
   if (existsSync(runtimeDir)) {
-    // 空目錄刪掉沒有任何損失,不必有 marker 也放行 —— 否則 git checkout 之後
+    // 空目錄接手沒有任何損失,不必有 marker 也放行 —— 否則 git checkout 之後
     // 留下的空 .runtime/brand 會直接擋住 dev server。
     const entries = await fs.readdir(runtimeDir);
-    if (entries.length > 0 && !existsSync(path.join(runtimeDir, MARKER))) {
+    if (entries.length > 0 && !entries.includes(MARKER)) {
       throw new Error(
         `runtimeDir 已存在且不是本套件建立的,拒絕刪除:${runtimeDir}` +
           `\n若確定要用這個目錄,請先自行清空。`,
       );
     }
-    // marker 永遠不刪,只清其餘項目:清到一半失敗(dev 重啟重疊、Windows 暫時
-    // ENOTEMPTY/EPERM)時所有權仍在,下次重建可自行恢復,不會被上方檢查永久擋住。
-    await Promise.all(
-      entries
-        .filter((name) => name !== MARKER)
-        .map((name) =>
-          fs.rm(path.join(runtimeDir, name), {
-            recursive: true,
-            force: true,
-            maxRetries: 5,
-          }),
-        ),
-    );
   }
   await fs.mkdir(runtimeDir, { recursive: true });
-  await fs.writeFile(path.join(runtimeDir, MARKER), "");
+  const marker = path.join(runtimeDir, MARKER);
+  if (!existsSync(marker)) await fs.writeFile(marker, "");
 };
 
-/** hard link,跨分割區時 fallback 為 copy */
+let tmpSeq = 0;
+
+/** Windows 上目的檔被其他程序(防毒、索引、編輯器)暫時開著時 rename 會失敗,稍候即可 */
+const RENAME_RETRY = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+const renameOver = async (tmp: string, dest: string) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(tmp, dest);
+      return;
+    } catch (err: any) {
+      if (attempt >= 5 || !RENAME_RETRY.has(err?.code)) throw err;
+      await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
+    }
+  }
+};
+
+/**
+ * 讓 dest 成為 src 的 hard link(跨分割區時 fallback 為 copy)。
+ *
+ * - 已經是同一個 inode 就什麼都不做:不產生任何檔案事件
+ * - 否則先在旁邊建暫存連結,再 rename 蓋過去 —— 替換是一步完成的,
+ *   過程中 dest 不會有「不存在」的空窗。先 unlink 再 link 的話,dev server
+ *   剛好在那一刻讀檔就會 404,瀏覽器報「Failed to reload」
+ */
 const linkFile = async (src: string, dest: string) => {
+  let srcStat: BigIntStats;
+  try {
+    srcStat = await fs.stat(src, { bigint: true });
+  } catch {
+    return; // 來源已消失(編輯器暫存檔在 link 前被 rename 走)→ 略過,後續事件會處理
+  }
+  const destStat = await fs
+    .lstat(dest, { bigint: true })
+    .catch(() => undefined);
+  if (
+    destStat?.isFile() &&
+    destStat.ino === srcStat.ino &&
+    destStat.dev === srcStat.dev
+  ) {
+    return;
+  }
+  if (destStat?.isDirectory()) {
+    await fs.rm(dest, { recursive: true, force: true, maxRetries: 5 });
+  }
+
   await fs.mkdir(path.dirname(dest), { recursive: true });
-  if (existsSync(dest)) {
-    await fs.unlink(dest);
+  const tmp = path.join(
+    path.dirname(dest),
+    `${TMP_PREFIX}${process.pid}-${tmpSeq++}-${path.basename(dest)}`,
+  );
+  try {
+    await fs.link(src, tmp);
+  } catch (err: any) {
+    if (err?.code === "ENOENT" && !existsSync(src)) return; // 同上,stat 之後才消失
+    if (err?.code !== "EXDEV") throw err;
+    // ponytail: 跨 volume 無法 hard link,copy fallback(此模式下內容修改不會自動同步)
+    console.warn(
+      `[vite-plugin-white-label] hard link failed (cross-device), copied instead: ${dest}`,
+    );
+    await fs.copyFile(src, tmp);
   }
   try {
-    await fs.link(src, dest);
-  } catch (err: any) {
-    if (err?.code === "ENOENT" && !existsSync(src)) {
-      // 來源已消失(編輯器暫存檔在 link 前被 rename 走)→ 略過,後續事件會處理
-      return;
-    }
-    if (err?.code === "EXDEV") {
-      // ponytail: 跨 volume 無法 hard link,copy fallback(此模式下內容修改不會自動同步)
-      console.warn(
-        `[vite-plugin-white-label] hard link failed (cross-device), copied instead: ${dest}`,
-      );
-      await fs.copyFile(src, dest);
-    } else {
-      throw err;
+    await renameOver(tmp, dest);
+  } catch (err) {
+    await fs.rm(tmp, { force: true });
+    throw err;
+  }
+};
+
+/**
+ * 刪掉 runtimeDir 中不在 wanted(相對路徑 → 來源)裡的檔案與目錄,marker 除外。
+ * 只刪多餘的:仍然需要的檔案留在原地,交給 linkFile 判斷要不要換。
+ */
+const pruneRuntimeDir = async (
+  runtimeDir: string,
+  wanted: Map<string, string>,
+) => {
+  const wantedDirs = new Set<string>();
+  for (const rel of wanted.keys()) {
+    for (let d = path.dirname(rel); d !== "."; d = path.dirname(d)) {
+      wantedDirs.add(d);
     }
   }
+  const entries = await fs.readdir(runtimeDir, {
+    recursive: true,
+    withFileTypes: true,
+  });
+  await Promise.all(
+    entries.map((e) => {
+      const abs = path.join(e.parentPath, e.name);
+      const rel = path.relative(runtimeDir, abs);
+      if (rel === MARKER) return;
+      // 檔案換成同名目錄(或反過來)時,舊的那一個在這裡被刪掉
+      const keep = e.isDirectory() ? wantedDirs.has(rel) : wanted.has(rel);
+      if (keep) return;
+      return fs.rm(abs, { recursive: true, force: true, maxRetries: 5 });
+    }),
+  );
 };
 
 const isDir = (p: string) =>
@@ -135,43 +209,46 @@ const checkBrandDirs = (
 };
 
 /**
- * 重建 shadow 目錄:
+ * 把 shadow 目錄同步成當前品牌(+ extends)的內容:
  * 0. 確認品牌與 extends 目錄存在(見 checkBrandDirs)
- * 1. 清空 runtimeDir 後重建
- * 2. 連結當前品牌所有檔案
- * 3. 若 config.extends 存在,補連結「當前品牌沒有覆蓋」的繼承品牌檔案
+ * 1. 算出每個相對路徑該連到哪個來源:先放繼承品牌,再讓當前品牌覆蓋 —— 順序即優先級
+ * 2. 刪掉多餘的檔案,其餘逐檔 linkFile(已是同一個 inode 的不動,不同的原子替換)
+ *
+ * 不先清空整個目錄:切換品牌時 dev server 重啟,新 server 在這裡重建的同時
+ * 舊 server 還在服務請求,清空會讓兩個品牌共用的檔案也消失一段時間,
+ * 剛好落在空窗的請求就會 404。
  */
 export const createShadow = async (
   ctx: ResolvedBrandOptions,
   brandConfig: BrandConfig,
 ) => {
   checkBrandDirs(ctx, brandConfig);
-  await clearRuntimeDir(ctx.runtimeDir);
+  await claimRuntimeDir(ctx.runtimeDir);
 
-  const linkBrand = async (brand: string) => {
+  const wanted = new Map<string, string>();
+  const collect = async (brand: string) => {
     const dir = path.join(ctx.brandsDir, brand);
-
     const files = await fs.readdir(dir, {
       recursive: true,
       withFileTypes: true,
     });
-
-    // 同一品牌內每個檔案的目的路徑互不重疊,可平行 link(跨品牌順序仍序列,見下方呼叫處)
-    await Promise.all(
-      files
-        .filter((f) => f.isFile())
-        .map((f) => path.join(f.parentPath, f.name))
-        .map((src) => ({ src, rel: path.relative(dir, src) }))
-        .filter(({ rel }) => !isIgnored(ctx.ignore, rel))
-        .map(({ src, rel }) => linkFile(src, path.join(ctx.runtimeDir, rel))),
-    );
+    for (const f of files) {
+      if (!f.isFile()) continue;
+      const src = path.join(f.parentPath, f.name);
+      const rel = path.relative(dir, src);
+      if (!isIgnored(ctx.ignore, rel)) wanted.set(rel, src);
+    }
   };
+  if (brandConfig.extends) await collect(brandConfig.extends);
+  await collect(ctx.brand);
 
-  // 先鋪繼承品牌,再讓當前品牌覆蓋 —— 順序即優先級
-  if (brandConfig.extends) {
-    await linkBrand(brandConfig.extends);
-  }
-  await linkBrand(ctx.brand);
+  await pruneRuntimeDir(ctx.runtimeDir, wanted);
+  // 每個目的路徑互不重疊,可平行處理
+  await Promise.all(
+    [...wanted].map(([rel, src]) =>
+      linkFile(src, path.join(ctx.runtimeDir, rel)),
+    ),
+  );
 };
 
 /**
@@ -180,35 +257,16 @@ export const createShadow = async (
  *
  * 事件對應:
  * - brand add       → 直接 link(蓋掉原本連到 extends 的檔)
- * - brand unlink    → 移除 runtime 檔;若 extends 有同名檔則回退連 extends 版本
+ * - brand unlink    → extends 有同名檔就改連 extends 版本,沒有才移除 runtime 檔
  * - extends add      → 僅當 brand 沒有同名檔時才 link
  * - extends unlink   → 僅當 brand 沒有同名檔時才移除 runtime 檔
- * - change          → 就地寫入因同 inode 天然生效;原子寫入會換 inode,偵測後重連
+ * - change          → 就地寫入因同 inode 天然生效;原子寫入(先寫 temp 檔再 rename
+ *                     覆蓋,JetBrains safe write 等編輯器預設)會換 inode,linkFile 比對後重連
  */
 /** file 在 dir 之下時回傳相對路徑,否則 null */
 const relIn = (dir: string, file: string) => {
   const rel = path.relative(dir, file);
   return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : null;
-};
-
-/**
- * 原子寫入(先寫 temp 檔再 rename 覆蓋,JetBrains safe write 等編輯器預設)會換掉
- * inode,舊 hard link 因而指向舊內容 → 比對 inode,不同(或斷鏈)就重新連結。
- */
-const relinkIfStale = async (src: string, dest: string) => {
-  let s: Awaited<ReturnType<typeof fs.stat>>;
-  try {
-    s = await fs.stat(src, { bigint: true });
-  } catch {
-    return; // 來源不存在(暫存檔或已刪除,unlink 事件會善後)→ 不動
-  }
-  try {
-    const d = await fs.stat(dest, { bigint: true });
-    if (s.ino === d.ino) return;
-  } catch {
-    // dest 不存在 → 直接重連
-  }
-  await linkFile(src, dest);
 };
 
 export const createShadowHandler = (
@@ -227,7 +285,7 @@ export const createShadowHandler = (
       if (!rel || isIgnored(ctx.ignore, rel)) return;
       // extends 檔被當前品牌覆蓋 → runtime 連的是 brand 版本,不受影響
       if (!brandRel && existsSync(path.join(brandDir, rel))) return;
-      await relinkIfStale(file, path.join(ctx.runtimeDir, rel));
+      await linkFile(file, path.join(ctx.runtimeDir, rel));
       return;
     }
 
@@ -240,10 +298,12 @@ export const createShadowHandler = (
       if (evt === "add") {
         await linkFile(file, runtimeFile);
       } else {
-        if (existsSync(runtimeFile)) await fs.unlink(runtimeFile);
+        // 有 extends 版本就直接換過去,不先刪:中間不會有檔案不存在的空窗
         const extendsFile = extendsDir && path.join(extendsDir, brandRel);
         if (extendsFile && existsSync(extendsFile)) {
           await linkFile(extendsFile, runtimeFile);
+        } else if (existsSync(runtimeFile)) {
+          await fs.unlink(runtimeFile);
         }
       }
       return;
@@ -269,6 +329,11 @@ export interface ShadowWatchDeps {
   reload: (runtimeFile: string) => void | Promise<void>;
   /** 整頁重載(繼承鏈變動時細粒度 HMR 沒有意義) */
   fullReload: () => void;
+  /**
+   * runtime 檔被移除且沒有 extends 版本可退回。Vite 對 runtime 檔的刪除事件
+   * 已被 hotUpdate 抑制,由這裡讓引用它的頁面重載,把 import 錯誤顯示出來。
+   */
+  removed: (runtimeFile: string) => void | Promise<void>;
 }
 
 /**
@@ -276,7 +341,7 @@ export interface ShadowWatchDeps {
  *
  * 兩件事必須在這裡集中處理:
  * 1. 事件序列化 —— 原子寫入會連續丟出 unlink + add,各開一條 async 鏈的話會交錯,
- *    linkFile 的 existsSync → unlink → link 也就被插隊(TOCTOU)。
+ *    linkFile 的 stat → link → rename 也就被插隊(TOCTOU)。
  * 2. config.jsonc 熱更新 —— brandConfig 原本只在 configResolved 讀一次,
  *    改 extends 後舊的繼承 handler 會繼續維護錯誤的連結。
  */
@@ -321,8 +386,11 @@ export const createWatchHandler = (
     if (!rel || isIgnored(ctx.ignore, rel)) return;
 
     const runtimeFile = path.join(ctx.runtimeDir, rel);
-    if (!existsSync(runtimeFile)) return;
-    await deps.reload(runtimeFile);
+    if (existsSync(runtimeFile)) {
+      await deps.reload(runtimeFile);
+    } else if (evt === "unlink") {
+      await deps.removed(runtimeFile);
+    }
   };
 
   // ponytail: 全域序列化佇列,dev 場景事件量小;要平行化才需要改成 per-file lock
@@ -381,16 +449,21 @@ export const shadowPlugin = (
     configureServer(server) {
       const ctx = getCtx();
       server.watcher.add(ctx.brandsDir);
+      const modulesOf = (runtimeFile: string) =>
+        server.moduleGraph.getModulesByFile(normalizePath(runtimeFile));
+      const fullReload = () => server.ws.send({ type: "full-reload" });
       watch = createWatchHandler(ctx, brandConfig, {
         reload: async (runtimeFile) => {
-          const mods = server.moduleGraph.getModulesByFile(
-            normalizePath(runtimeFile),
-          );
+          const mods = modulesOf(runtimeFile);
           if (mods) {
             await Promise.all([...mods].map((m) => server.reloadModule(m)));
           }
         },
-        fullReload: () => server.ws.send({ type: "full-reload" }),
+        fullReload,
+        // 沒被任何頁面載入過的檔案,刪掉不影響畫面,不必重載
+        removed: (runtimeFile) => {
+          if (modulesOf(runtimeFile)?.size) fullReload();
+        },
       });
 
       server.watcher.on("all", (evt, file) => void watch!.enqueue(evt, file));
@@ -411,23 +484,34 @@ export const shadowPlugin = (
     },
 
     /**
-     * HMR 統一由 createWatchHandler 觸發(reload/fullReload),
-     * 這裡只抑制 Vite 對 brands/ 與 runtime 檔案的預設 hot update,避免雙重觸發
-     * (macOS 上同 inode 的變更會兩條路徑都發事件;框架無關,.vue/.tsx/css 通用)。
+     * HMR 統一由 createWatchHandler 觸發(reload/fullReload/removed),
+     * 這裡抑制 Vite 的預設處理,避免雙重觸發(macOS 上同 inode 的變更會兩條路徑
+     * 都發事件;框架無關,.vue/.tsx/css 通用):
+     * - brands/ 與 runtime 檔的內容變更(update)
+     * - runtime 檔的刪除(delete)。切換品牌時新 server 在同步 runtime 的同時,
+     *   舊 server 還連著瀏覽器;放行的話舊 server 會叫瀏覽器重抓引用了被刪檔案的模組,
+     *   請求打在正要關閉的 server 上就是「Failed to reload」與連線中斷
+     * - linkFile 的暫存檔(任何事件)
+     * runtime 檔的新增(create)放行:Vite 靠它重試先前 import 失敗的模組。
+     *
+     * 用 hotUpdate 而非 handleHotUpdate:後者只收得到 update,攔不到刪除。
      */
-    handleHotUpdate({ file }) {
+    hotUpdate({ type, file }) {
       const ctx = getCtx();
+      if (relIn(ctx.runtimeDir, file)) {
+        if (type !== "create" || path.basename(file).startsWith(TMP_PREFIX)) {
+          return [];
+        }
+        return;
+      }
+
+      if (type !== "update") return;
       const config = currentConfig();
       const brandDir = path.join(ctx.brandsDir, ctx.brand);
       const extendsDir = config.extends
         ? path.join(ctx.brandsDir, config.extends)
         : null;
-
-      if (
-        relIn(brandDir, file) ||
-        (extendsDir && relIn(extendsDir, file)) ||
-        relIn(ctx.runtimeDir, file)
-      ) {
+      if (relIn(brandDir, file) || (extendsDir && relIn(extendsDir, file))) {
         return [];
       }
     },
