@@ -467,6 +467,51 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 不同 app 可以平行建置;**同一個** app 的多個品牌不行,因為它們共用同一個 `runtimeDir`。請用 `vite-brand build a b c`(依序建置),不要在 task runner(Turborepo、Nx、`pnpm -r --parallel`)裡拆成平行的 task。
 
+## Nuxt
+
+已在 Nuxt 4.7.1(Vite 8)實測:alias、品牌檔案與 `extends` 補檔、`virtual:white-label`、`DEV`、伺服器端渲染、瀏覽器與 SSR 兩邊的熱更新,以及 `nuxt build`。Nuxt 3 沒有測過。
+
+```ts
+// nuxt.config.ts
+import { fileURLToPath } from "node:url";
+import { whiteLabel } from "vite-plugin-white-label";
+
+const runtime = fileURLToPath(new URL("./app/.runtime/brand", import.meta.url));
+
+export default defineNuxtConfig({
+  vite: {
+    // Nuxt 4 的 Vite root 是 app/,所以 brandsDir 要指回專案根目錄
+    plugins: [whiteLabel({ brandsDir: "../brands" })],
+  },
+  // 型別檢查用:tsconfig 由 Nuxt 產生,alias 與型別要在這裡宣告
+  alias: {
+    "@brand": runtime,
+    "@brand-components": `${runtime}/components`,
+    "@brand-router": `${runtime}/extra-router`,
+    "@brand-assets": `${runtime}/assets`,
+  },
+  typescript: {
+    tsConfig: {
+      compilerOptions: { types: ["vite-plugin-white-label/client"] },
+    },
+  },
+});
+```
+
+```jsonc
+// package.json
+"scripts": { "brand": "vite-brand --env-file .env" }
+```
+
+和一般 Vite 專案不同的地方:
+
+- **檔案位置。** 路徑以 Nuxt 的 Vite root(`app/`)為基準,runtime 目錄因此是 `app/.runtime/`,記得加進 `.gitignore`。
+- **切換品牌。** `VITE_BRAND` 寫在 `.env`。Nuxt 會把 `.env` 載入 `process.env`,優先權高於 `.env.development`,而且只有 `.env` 改變時才會重啟。上面 script 的 `--env-file .env` 讓 `switch` 寫進 `.env`,Nuxt 就會重啟並換成新品牌。
+- **建置。** `vite-brand build` 跑的是一般的 Vite 建置,不適用 Nuxt。一次建一個品牌:`VITE_BRAND=client-a nuxt build`。
+- **頁面標題。** Nuxt 沒有 `index.html`,`%VITE_TITLE%` 不會作用。改用 `virtual:white-label` 搭配 `useHead({ title: brand.title })`。
+- **品牌的 `public/`。** 不會被提供:Nuxt 自己處理 `public/`。品牌圖片放在品牌的 `assets/`,透過 `@brand-assets` 引用。
+- **型別檢查。** 上面的 alias 指向 runtime 目錄,所以 `nuxt typecheck` 只檢查目前的品牌。Nuxt 專案不會由 `create` 產生 `tsconfig.brand-<name>.json`。
+
 ## 運作原理
 
 啟動時將 `brands/<brand>` 的檔案以 **hard link** 連進 `<runtimeDir>`;若品牌設定 `extends`,繼承品牌的檔案僅在「未被當前品牌覆蓋」時補鏈。`@brand` 系列 alias 指向合成後的目錄,業務程式碼因此對「當前是哪個品牌」無感。

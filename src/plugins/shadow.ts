@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import { existsSync, readdirSync, statSync, type BigIntStats } from "fs";
 import path from "path";
-import type { Plugin } from "vite";
+import type { FSWatcher, Plugin, ViteDevServer } from "vite";
 import type { ResolvedBrandOptions, BrandConfig } from "../types";
 import {
   isBrandName,
@@ -418,6 +418,21 @@ export const shadowPlugin = (
 ): Plugin => {
   let brandConfig: BrandConfig = {};
   let watch: ReturnType<typeof createWatchHandler> | undefined;
+  /**
+   * 共用這個 plugin 的 dev server。通常只有一個;Nuxt 預設替 client 與 SSR 各建一個
+   * server、共用同一份 plugin,兩邊都要收到更新,否則瀏覽器的 HMR 會失效。
+   * 記下登記當下的 watcher:Vite 重啟時會把新 server 的屬性 Object.assign 到舊的
+   * server 物件上,只有舊 watcher 的 closed 能看出這筆已經失效。
+   */
+  const servers: { server: ViteDevServer; watcher: FSWatcher }[] = [];
+  const liveServers = () => {
+    for (let i = servers.length - 1; i >= 0; i--) {
+      if ((servers[i].watcher as { closed?: boolean }).closed) {
+        servers.splice(i, 1);
+      }
+    }
+    return servers;
+  };
   /** 一律讀最新設定:config.jsonc 可能在 dev 期間被改過 */
   const currentConfig = () => watch?.getConfig() ?? brandConfig;
 
@@ -452,25 +467,45 @@ export const shadowPlugin = (
 
     configureServer(server) {
       const ctx = getCtx();
-      server.watcher.add(ctx.brandsDir);
-      const modulesOf = (runtimeFile: string) =>
-        server.moduleGraph.getModulesByFile(normalizePath(runtimeFile));
-      const fullReload = () => server.ws.send({ type: "full-reload" });
+      const { watcher } = server;
+      watcher.add(ctx.brandsDir);
+      servers.push({ server, watcher });
+
+      const modulesOf = (s: ViteDevServer, runtimeFile: string) =>
+        s.moduleGraph.getModulesByFile(normalizePath(runtimeFile));
+      const fullReload = () => {
+        for (const { server: s } of liveServers()) {
+          s.ws.send({ type: "full-reload" });
+        }
+      };
+      // 每次都重建:Vite 重啟(例如切換品牌)會重跑 configResolved,ctx 與設定可能已變
       watch = createWatchHandler(ctx, brandConfig, {
         reload: async (runtimeFile) => {
-          const mods = modulesOf(runtimeFile);
-          if (mods) {
-            await Promise.all([...mods].map((m) => server.reloadModule(m)));
-          }
+          await Promise.all(
+            liveServers().flatMap(({ server: s }) =>
+              [...(modulesOf(s, runtimeFile) ?? [])].map((m) =>
+                s.reloadModule(m),
+              ),
+            ),
+          );
         },
         fullReload,
         // 沒被任何頁面載入過的檔案,刪掉不影響畫面,不必重載
         removed: (runtimeFile) => {
-          if (modulesOf(runtimeFile)?.size) fullReload();
+          const loaded = liveServers().some(
+            ({ server: s }) => modulesOf(s, runtimeFile)?.size,
+          );
+          if (loaded) fullReload();
         },
       });
 
-      server.watcher.on("all", (evt, file) => void watch!.enqueue(evt, file));
+      // 每個 server 的 watcher 都會收到同一個檔案事件,只處理第一個還開著的那份,
+      // 否則同一個變更會同步兩次、HMR 送兩次
+      watcher.on("all", (evt, file) => {
+        if (liveServers()[0]?.watcher === watcher) {
+          void watch!.enqueue(evt, file);
+        }
+      });
     },
 
     /**

@@ -237,6 +237,79 @@ describe("shadowPlugin", () => {
     );
   });
 
+  it("多個 dev server 共用 plugin(Nuxt 的 client + SSR):每個都收到更新,事件只處理一次;關閉的 server 由下一個接手", async () => {
+    const { ctx, write, at } = await setup();
+    const plugin = shadowPlugin(() => ctx, vi.fn(), vi.fn());
+    await (plugin.configResolved as Function)({ mode: "development" });
+
+    const runtime = (rel: string) =>
+      ctx.runtimeDir.replaceAll("\\", "/") + "/" + rel;
+    // 每個檔案一個模組,reloadModule 的參數就能看出是哪個檔案觸發的
+    const modOf = (f: string) => ({ id: f });
+    const mods = new Map<string, { id: string }>();
+    const fakeServer = () => {
+      const watcher = Object.assign(new EventEmitter(), {
+        add: vi.fn(),
+        closed: false,
+      });
+      return {
+        watcher,
+        moduleGraph: {
+          getModulesByFile: (f: string) => {
+            if (!mods.has(f)) mods.set(f, modOf(f));
+            return new Set([mods.get(f)!]);
+          },
+        },
+        reloadModule: vi.fn(),
+        ws: { send: vi.fn() },
+      };
+    };
+    const reloadsOf = (s: ReturnType<typeof fakeServer>, rel: string) =>
+      s.reloadModule.mock.calls.filter(([m]) => m.id === runtime(rel)).length;
+    /** 先送一個標記事件並等它的 reload:佇列是序列化的,之前的事件一定都處理完了 */
+    let marks = 0;
+    const settle = async (via: ReturnType<typeof fakeServer>) => {
+      const rel = `views/Mark${++marks}.vue`;
+      await write(`brands/client/${rel}`, "mark");
+      via.watcher.emit("all", "add", at(`brands/client/${rel}`));
+      await vi.waitFor(() =>
+        expect(via.reloadModule).toHaveBeenCalledWith(mods.get(runtime(rel))),
+      );
+    };
+
+    const client = fakeServer();
+    const ssr = fakeServer();
+    (plugin.configureServer as Function)(client);
+    (plugin.configureServer as Function)(ssr);
+
+    // 兩個 watcher 都會收到同一個檔案事件:兩個 server 都要 reload,但只處理一次
+    await write("brands/client/views/Home.vue", "client-home");
+    ssr.watcher.emit("all", "add", at("brands/client/views/Home.vue"));
+    client.watcher.emit("all", "add", at("brands/client/views/Home.vue"));
+    await settle(client);
+    expect(reloadsOf(client, "views/Home.vue")).toBe(1);
+    expect(reloadsOf(ssr, "views/Home.vue")).toBe(1);
+
+    // 處理事件的 server 關閉後,改由還開著的 server 處理,也不再通知關閉的那個
+    client.watcher.closed = true;
+    await write("brands/client/views/Home.vue", "client-home-2");
+    ssr.watcher.emit("all", "change", at("brands/client/views/Home.vue"));
+    await settle(ssr);
+    expect(reloadsOf(ssr, "views/Home.vue")).toBe(2);
+    expect(reloadsOf(client, "views/Home.vue")).toBe(1);
+
+    // Vite 重啟:新 server 的屬性被 Object.assign 到舊物件上。舊的那筆看的是舊
+    // watcher(已關閉),不能因此把新 server 當成兩個而重複 reload
+    const restarted = fakeServer();
+    (plugin.configureServer as Function)(restarted);
+    ssr.watcher.closed = true;
+    Object.assign(ssr, restarted);
+    await write("brands/client/views/Home.vue", "client-home-3");
+    restarted.watcher.emit("all", "change", at("brands/client/views/Home.vue"));
+    await settle(restarted);
+    expect(reloadsOf(restarted, "views/Home.vue")).toBe(1);
+  });
+
   it("hotUpdate:抑制 brands/runtime 的內容變更、runtime 刪除與暫存檔,放行 runtime 新增與無關檔案", async () => {
     const { ctx, at } = await setup();
     const plugin = shadowPlugin(

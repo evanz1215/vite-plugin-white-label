@@ -467,6 +467,51 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 Different apps can build in parallel. Brands of the **same** app cannot, since they share one `runtimeDir`: build them with `vite-brand build a b c` (sequential), not as parallel tasks in a task runner (Turborepo, Nx, `pnpm -r --parallel`).
 
+## Nuxt
+
+Tested with Nuxt 4.7.1 (Vite 8): the aliases, brand files and `extends` fallbacks, `virtual:white-label`, `DEV`, server-side rendering, hot updates in both the browser and SSR, and `nuxt build`. Nuxt 3 is untested.
+
+```ts
+// nuxt.config.ts
+import { fileURLToPath } from "node:url";
+import { whiteLabel } from "vite-plugin-white-label";
+
+const runtime = fileURLToPath(new URL("./app/.runtime/brand", import.meta.url));
+
+export default defineNuxtConfig({
+  vite: {
+    // Nuxt 4's Vite root is app/, so brandsDir points back at the project root
+    plugins: [whiteLabel({ brandsDir: "../brands" })],
+  },
+  // For type checking: Nuxt generates the tsconfig, so the aliases and types are declared here
+  alias: {
+    "@brand": runtime,
+    "@brand-components": `${runtime}/components`,
+    "@brand-router": `${runtime}/extra-router`,
+    "@brand-assets": `${runtime}/assets`,
+  },
+  typescript: {
+    tsConfig: {
+      compilerOptions: { types: ["vite-plugin-white-label/client"] },
+    },
+  },
+});
+```
+
+```jsonc
+// package.json
+"scripts": { "brand": "vite-brand --env-file .env" }
+```
+
+How it differs from a plain Vite app:
+
+- **Where things live.** Paths resolve against Nuxt's Vite root, `app/`, so the runtime directory is `app/.runtime/`: add it to `.gitignore`.
+- **Switching brands.** Keep `VITE_BRAND` in `.env`. Nuxt loads `.env` into `process.env`, which wins over `.env.development`, and it restarts only when `.env` changes. The `--env-file .env` in the script above makes `switch` write there, so Nuxt restarts on the new brand.
+- **Building.** `vite-brand build` runs a plain Vite build and does not work with Nuxt. Build one brand at a time with `VITE_BRAND=client-a nuxt build`.
+- **Page title.** Nuxt has no `index.html`, so `%VITE_TITLE%` does nothing. Use `useHead({ title: brand.title })` with `virtual:white-label`.
+- **Brand `public/`.** Not served: Nuxt serves `public/` itself. Put brand images under the brand's `assets/` and import them through `@brand-assets`.
+- **Type checking.** The aliases above point at the runtime directory, so `nuxt typecheck` checks the active brand only. `create` does not write `tsconfig.brand-<name>.json` for Nuxt projects.
+
 ## How it works
 
 On startup, the files under `brands/<brand>` are **hard-linked** into `<runtimeDir>`; if the brand sets `extends`, files from the inherited brand are linked in only where the current brand hasn't overridden them. The `@brand` family of aliases point at this composed directory, so business code stays unaware of which brand is currently active.
