@@ -28,10 +28,11 @@ export const virtualPlugin = (getCtx: () => ResolvedBrandOptions): Plugin => ({
     if (id !== RESOLVED_ID) return;
     const ctx = getCtx();
     // 每次 load 都重讀:dev 期間 config.jsonc 可能被改過
-    const { extends: parent, config } = resolveBrandConfig(
-      ctx.brandsDir,
-      ctx.brand,
-    );
+    const {
+      extends: parent,
+      // 給 plugin 用的建置設定,不是品牌資料:不輸出給前端
+      config: { public: _mode, publicExclude: _exclude, ...config },
+    } = resolveBrandConfig(ctx.brandsDir, ctx.brand);
     const brand = {
       name: ctx.brand,
       extends: parent ?? null,

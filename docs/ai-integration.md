@@ -23,7 +23,7 @@ Stop and ask the human before going further if the project already switches look
 ## 3. Create the base brand
 
 1. Create `brands/default/config.jsonc` with a `title`. Brand names match `^[a-z0-9][a-z0-9-]*$`; when the base brand is not named `default`, set `defaultBrand` to its name.
-2. Leave `brands/<brand>/public` out. Once that directory exists it replaces the project's whole `public/` for that brand (it is not merged), so only create it for a brand that ships a complete public directory of its own.
+2. Keep shared static files in the project's `public/`. Create `brands/<brand>/public` only for files a brand changes: it is merged over the project's `public/` file by file (see "public directory" in the README).
 
 **Done when** the dev server starts and `<runtimeDir>` (default `.runtime/brand`) contains `config.jsonc`.
 
