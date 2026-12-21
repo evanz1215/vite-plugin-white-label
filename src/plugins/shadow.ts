@@ -169,27 +169,34 @@ const linkFile = async (src: string, dest: string) => {
     await fs.rm(dest, { recursive: true, force: true, maxRetries: 5 });
   }
 
-  await fs.mkdir(path.dirname(dest), { recursive: true });
-  const tmp = path.join(
-    path.dirname(dest),
-    `${TMP_PREFIX}${process.pid}-${tmpSeq++}-${path.basename(dest)}`,
-  );
-  try {
-    await fs.link(src, tmp);
-  } catch (err: any) {
-    if (err?.code === "ENOENT" && !existsSync(src)) return; // 同上,stat 之後才消失
-    if (err?.code !== "EXDEV") throw err;
-    // ponytail: 跨 volume 無法 hard link,copy fallback(此模式下內容修改不會自動同步)
-    console.warn(
-      `[vite-plugin-white-label] hard link failed (cross-device), copied instead: ${dest}`,
+  // 同一個目錄可能同時被兩邊同步(同一個品牌一邊開 dev server、一邊建置):對方清多餘
+  // 檔案時,會把我們還沒 rename 的暫存檔當成上次中斷留下的刪掉。暫存檔不見了就重做一次
+  for (let attempt = 0; ; attempt++) {
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    const tmp = path.join(
+      path.dirname(dest),
+      `${TMP_PREFIX}${process.pid}-${tmpSeq++}-${path.basename(dest)}`,
     );
-    await fs.copyFile(src, tmp);
-  }
-  try {
-    await renameOver(tmp, dest);
-  } catch (err) {
-    await fs.rm(tmp, { force: true });
-    throw err;
+    try {
+      await fs.link(src, tmp);
+    } catch (err: any) {
+      if (err?.code === "ENOENT" && !existsSync(src)) return; // 同上,stat 之後才消失
+      if (err?.code !== "EXDEV") throw err;
+      // ponytail: 跨 volume 無法 hard link,copy fallback(此模式下內容修改不會自動同步)
+      console.warn(
+        `[vite-plugin-white-label] hard link failed (cross-device), copied instead: ${dest}`,
+      );
+      await fs.copyFile(src, tmp);
+    }
+    try {
+      await renameOver(tmp, dest);
+      return;
+    } catch (err: any) {
+      const vanished = err?.code === "ENOENT" && !existsSync(tmp);
+      if (vanished && attempt < 5 && existsSync(src)) continue;
+      await fs.rm(tmp, { force: true });
+      throw err;
+    }
   }
 };
 
