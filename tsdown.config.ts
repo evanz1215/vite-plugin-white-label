@@ -2,7 +2,8 @@ import { defineConfig } from "tsdown";
 
 export default defineConfig([
   {
-    entry: { index: "src/index.ts" },
+    // nuxt:Nuxt module(vite-plugin-white-label/nuxt),與 index 共用同一份程式碼
+    entry: { index: "src/index.ts", nuxt: "src/nuxt.ts" },
     format: ["esm", "cjs"],
     dts: true,
     clean: true,

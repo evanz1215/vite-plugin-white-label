@@ -552,37 +552,14 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 ## Nuxt
 
-已在 Nuxt 4.7.1(Vite 8)實測:alias、品牌檔案與 `extends` 補檔、`virtual:white-label`、`DEV`、伺服器端渲染、瀏覽器與 SSR 兩邊的熱更新,以及 `nuxt build`。Nuxt 3 沒有測過。
+加入 module 即可。它會註冊 plugin,並替你處理 Nuxt 特有的設定:
 
 ```ts
 // nuxt.config.ts
-import { fileURLToPath } from "node:url";
-import { whiteLabel } from "vite-plugin-white-label";
-
-// Nuxt 會在這個檔案之前載入 .env,所以 process.env 裡有目前的品牌。
-// 預設值要和 plugin 的 defaultBrand 一致
-const brand = process.env.VITE_BRAND ?? "default";
-const runtime = fileURLToPath(
-  new URL(`./app/.runtime/${brand}/brand`, import.meta.url),
-);
-
 export default defineNuxtConfig({
-  vite: {
-    // Nuxt 4 的 Vite root 是 app/,所以 brandsDir 要指回專案根目錄
-    plugins: [whiteLabel({ brandsDir: "../brands" })],
-  },
-  // 型別檢查用:tsconfig 由 Nuxt 產生,alias 與型別要在這裡宣告
-  alias: {
-    "@brand": runtime,
-    "@brand-components": `${runtime}/components`,
-    "@brand-router": `${runtime}/extra-router`,
-    "@brand-assets": `${runtime}/assets`,
-  },
-  typescript: {
-    tsConfig: {
-      compilerOptions: { types: ["vite-plugin-white-label/client"] },
-    },
-  },
+  modules: ["vite-plugin-white-label/nuxt"],
+  // 選填:選項與 whiteLabel() 相同
+  whiteLabel: { defaultBrand: "base" },
 });
 ```
 
@@ -591,14 +568,23 @@ export default defineNuxtConfig({
 "scripts": { "brand": "vite-brand --env-file .env" }
 ```
 
+module 做的事:
+
+- **路徑以專案根目錄為準。** `brands/` 與 `.runtime/` 放在專案根目錄,和一般 Vite 專案一樣,而不是 Nuxt 4 的 Vite root `app/`。選項裡的相對路徑(`brandsDir`、`runtimeDir`、`aliases`、Tailwind v3 的 preset)也以專案根目錄解析。記得把 `.runtime/` 加進 `.gitignore`。
+- **alias 與型別。** `@brand` 系列 alias 與 `vite-plugin-white-label/client` 型別會寫進 Nuxt 產生的 tsconfig。`nuxt.config.ts` 裡的 `whiteLabel` 有型別。
+- **品牌的 `public/`。** Nuxt 的 `public/` 是由 Nitro 提供的,不經過 Vite。module 把合併後的目錄交給 Nitro,取代專案的 `public/`,所以 `nuxt dev`、`nuxt build`、`nuxt generate` 提供的檔案一致,`public` 與 `publicExclude` 選項也照 [public 目錄](#public-目錄) 的說明運作。
+- **自動引入**(`ref`、`useHead`、你自己的 composable)在品牌檔案裡有效。
+
 和一般 Vite 專案不同的地方:
 
-- **檔案位置。** 路徑以 Nuxt 的 Vite root(`app/`)為基準,runtime 目錄因此是 `app/.runtime/`,記得加進 `.gitignore`。
-- **切換品牌。** `VITE_BRAND` 寫在 `.env`。Nuxt 會把 `.env` 載入 `process.env`,優先權高於 `.env.development`,而且只有 `.env` 改變時才會重啟。上面 script 的 `--env-file .env` 讓 `switch` 寫進 `.env`,Nuxt 就會重啟並換成新品牌。
-- **建置。** `vite-brand build` 跑的是一般的 Vite 建置,不適用 Nuxt。一次建一個品牌:`VITE_BRAND=client-a nuxt build`。
+- **切換品牌。** `VITE_BRAND` 寫在 `.env`:Nuxt 會在載入設定檔之前把它讀進 `process.env`,檔案改變時會重啟。上面 script 的 `--env-file .env` 讓 `vite-brand switch` 寫進 `.env`。module 從 `process.env` 取得品牌,沒有時用 `defaultBrand`。
+- **建置與 dev。** `vite-brand build` 與 `vite-brand dev` 跑的是一般的 Vite,不適用 Nuxt。一次建一個品牌:`VITE_BRAND=client-a nuxt build`。
 - **頁面標題。** Nuxt 沒有 `index.html`,`%VITE_TITLE%` 不會作用。改用 `virtual:white-label` 搭配 `useHead({ title: brand.title })`。
-- **品牌的 `public/`。** 不支援:Nuxt 自己處理 `public/`。`nuxt dev` 會透過 Vite 提供合併後的品牌檔案,但 `nuxt build` 不會包含它們,dev 正常的頁面到了 production 會壞掉。品牌圖片放在品牌的 `assets/`,透過 `@brand-assets` 引用。
-- **型別檢查。** 上面的 alias 指向 runtime 目錄,所以 `nuxt typecheck` 只檢查目前的品牌。Nuxt 專案不會由 `create` 產生 `tsconfig.brand-<name>.json`。
+- **型別檢查。** alias 指向 runtime 目錄,所以 `nuxt typecheck` 只檢查目前的品牌。Nuxt 專案不會由 `create` 產生 `tsconfig.brand-<name>.json`。
+
+已在 Nuxt 4.7.1(Vite 8)實測:品牌檔案與 `extends` 補檔、`virtual:white-label`、`DEV`、品牌檔案裡的自動引入、伺服器端渲染、熱更新、dev 與建置輸出中的品牌 `public/`、透過 `.env` 切換品牌、`nuxt build` 與 `nuxt typecheck`。Nuxt 3 沒有測過。
+
+不用 module 的話,仍然可以手動把 `whiteLabel()` 加進 `vite.plugins`。這時路徑以 `app/` 為準,alias 與型別要自己在 `nuxt.config.ts` 宣告,而且 `nuxt build` 的輸出不會有品牌的 `public/` 檔案。
 
 ## 運作原理
 
@@ -639,7 +625,7 @@ dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛�
 1. 執行 `vite-brand migrate --dry-run`,確認後執行 `vite-brand migrate`。它會把 CSS 的 `@import` / `@source` 與 JS 的 import 中指進舊目錄的路徑改寫成 `@brand`(`@source "../.runtime/brand"` 變成 `@source "@brand"`),刪掉舊的 runtime 目錄,並列出其他還提到舊路徑的每一行。舊的 `runtimeDir` 不是 `./.runtime/brand` 時,加上 `--runtime-dir <目錄>`。
 2. 在 `vite.config` 移除 `publicRuntimeDir`。`runtimeDir` 也一併移除,或改成往上一層(`"./.runtime/brand"` 改成 `"./.runtime"`)。
 3. 讓 `.gitignore` 忽略整個 runtime 目錄(`.runtime/`)。
-4. Nuxt 專案要照 [Nuxt](#nuxt) 一節更新 `nuxt.config.ts` 裡的 `runtime` 路徑。
+4. Nuxt 專案請照 [Nuxt](#nuxt) 一節改用 module:它取代 `nuxt.config.ts` 裡的 plugin 設定、alias 與 `runtime` 路徑。`brands/` 與 `.runtime/` 之後放在專案根目錄,而不是 `app/`。
 
 漏掉步驟時會看到的情況:
 

@@ -552,37 +552,14 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 
 ## Nuxt
 
-Nuxt 4.7.1(Vite 8)で検証済み:エイリアス、ブランドファイルと `extends` による補完、`virtual:white-label`、`DEV`、サーバーサイドレンダリング、ブラウザと SSR の両方でのホットアップデート、`nuxt build`。Nuxt 3 は未検証です。
+モジュールを追加するだけです。プラグインの登録と、Nuxt 固有の設定をモジュールが行います。
 
 ```ts
 // nuxt.config.ts
-import { fileURLToPath } from "node:url";
-import { whiteLabel } from "vite-plugin-white-label";
-
-// Nuxt はこのファイルより先に .env を読み込むため、現在のブランドは process.env にあります。
-// フォールバック値はプラグインの defaultBrand と一致させてください
-const brand = process.env.VITE_BRAND ?? "default";
-const runtime = fileURLToPath(
-  new URL(`./app/.runtime/${brand}/brand`, import.meta.url),
-);
-
 export default defineNuxtConfig({
-  vite: {
-    // Nuxt 4 の Vite root は app/ なので、brandsDir はプロジェクトルートを指す
-    plugins: [whiteLabel({ brandsDir: "../brands" })],
-  },
-  // 型チェック用:tsconfig は Nuxt が生成するため、エイリアスと型はここで宣言する
-  alias: {
-    "@brand": runtime,
-    "@brand-components": `${runtime}/components`,
-    "@brand-router": `${runtime}/extra-router`,
-    "@brand-assets": `${runtime}/assets`,
-  },
-  typescript: {
-    tsConfig: {
-      compilerOptions: { types: ["vite-plugin-white-label/client"] },
-    },
-  },
+  modules: ["vite-plugin-white-label/nuxt"],
+  // 任意:オプションは whiteLabel() と同じ
+  whiteLabel: { defaultBrand: "base" },
 });
 ```
 
@@ -591,14 +568,23 @@ export default defineNuxtConfig({
 "scripts": { "brand": "vite-brand --env-file .env" }
 ```
 
+モジュールが行うこと:
+
+- **パスはプロジェクトルート基準。** `brands/` と `.runtime/` は通常の Vite アプリと同じくプロジェクトルートに置きます。Nuxt 4 の Vite root である `app/` ではありません。オプションの相対パス(`brandsDir`、`runtimeDir`、`aliases`、Tailwind v3 の preset)もプロジェクトルート基準で解決されます。`.runtime/` を `.gitignore` に追加してください。
+- **エイリアスと型。** `@brand` 系のエイリアスと `vite-plugin-white-label/client` の型は、Nuxt が生成する tsconfig に入ります。`nuxt.config.ts` の `whiteLabel` には型が付きます。
+- **ブランドの `public/`。** Nuxt の `public/` は Vite ではなく Nitro が配信します。モジュールはプロジェクトの `public/` の代わりにマージ後のディレクトリを Nitro に渡すため、`nuxt dev`、`nuxt build`、`nuxt generate` で同じファイルが配信され、`public` と `publicExclude` オプションも [public ディレクトリ](#public-ディレクトリ) の説明どおりに動作します。
+- **自動インポート**(`ref`、`useHead`、自作の composable)はブランドファイル内でも使えます。
+
 通常の Vite アプリとの違い:
 
-- **ファイルの場所。** パスは Nuxt の Vite root(`app/`)基準で解決されるため、runtime ディレクトリは `app/.runtime/` になります。`.gitignore` に追加してください。
-- **ブランドの切り替え。** `VITE_BRAND` は `.env` に書きます。Nuxt は `.env` を `process.env` に読み込み、これは `.env.development` より優先されます。また Nuxt が再起動するのは `.env` が変わったときだけです。上の script の `--env-file .env` で `switch` が `.env` に書き込むため、Nuxt が再起動して新しいブランドに切り替わります。
-- **ビルド。** `vite-brand build` は通常の Vite ビルドを実行するため、Nuxt では使えません。ブランドごとに `VITE_BRAND=client-a nuxt build` でビルドします。
+- **ブランドの切り替え。** `VITE_BRAND` は `.env` に書きます。Nuxt は設定ファイルより先にこれを `process.env` に読み込み、変更されると再起動します。上の script の `--env-file .env` で `vite-brand switch` が `.env` に書き込みます。モジュールはブランドを `process.env` から取得し、なければ `defaultBrand` を使います。
+- **ビルドと dev。** `vite-brand build` と `vite-brand dev` は通常の Vite を実行するため、Nuxt では使えません。ブランドごとに `VITE_BRAND=client-a nuxt build` でビルドします。
 - **ページタイトル。** Nuxt には `index.html` がないため `%VITE_TITLE%` は効きません。`virtual:white-label` と `useHead({ title: brand.title })` を使ってください。
-- **ブランドの `public/`。** 非対応です:`public/` は Nuxt 自身が配信します。`nuxt dev` では Vite 経由でマージ後のブランドファイルが配信されますが、`nuxt build` には含まれないため、dev で動くページが本番で壊れます。ブランドの画像はブランドの `assets/` に置き、`@brand-assets` から import してください。
-- **型チェック。** 上のエイリアスは runtime ディレクトリを指すため、`nuxt typecheck` が検査するのは現在のブランドだけです。Nuxt プロジェクトでは `create` は `tsconfig.brand-<name>.json` を生成しません。
+- **型チェック。** エイリアスは runtime ディレクトリを指すため、`nuxt typecheck` が検査するのは現在のブランドだけです。Nuxt プロジェクトでは `create` は `tsconfig.brand-<name>.json` を生成しません。
+
+Nuxt 4.7.1(Vite 8)で検証済み:ブランドファイルと `extends` による補完、`virtual:white-label`、`DEV`、ブランドファイル内の自動インポート、サーバーサイドレンダリング、ホットアップデート、dev とビルド出力でのブランドの `public/`、`.env` によるブランド切り替え、`nuxt build`、`nuxt typecheck`。Nuxt 3 は未検証です。
+
+モジュールを使わずに、`whiteLabel()` を手動で `vite.plugins` に追加することもできます。その場合、パスは `app/` 基準になり、エイリアスと型は `nuxt.config.ts` で宣言する必要があり、`nuxt build` の出力にブランドの `public/` ファイルは含まれません。
 
 ## 仕組み
 
@@ -639,7 +625,7 @@ dev モードでは Vite の `server.watcher` がリンクを維持し、HMR を
 1. `vite-brand migrate --dry-run` で確認してから `vite-brand migrate` を実行します。古いディレクトリを指す CSS の `@import` / `@source` と JS の import を `@brand` に書き換え(`@source "../.runtime/brand"` は `@source "@brand"` になります)、古いランタイムディレクトリを削除し、古いパスに触れている残りの行をすべて一覧表示します。以前の `runtimeDir` が `./.runtime/brand` でなかった場合は `--runtime-dir <dir>` を指定してください。
 2. `vite.config` から `publicRuntimeDir` を削除します。`runtimeDir` も削除するか、1 つ上の階層に変更します(`"./.runtime/brand"` → `"./.runtime"`)。
 3. `.gitignore` でランタイムディレクトリ全体(`.runtime/`)を無視します。
-4. Nuxt プロジェクトでは、[Nuxt](#nuxt) の節のとおり `nuxt.config.ts` の `runtime` パスを更新します。
+4. Nuxt プロジェクトでは、[Nuxt](#nuxt) の節のとおりモジュールに切り替えます。`nuxt.config.ts` のプラグイン設定、エイリアス、`runtime` パスはモジュールが置き換えます。`brands/` と `.runtime/` は `app/` ではなくプロジェクトルートに置きます。
 
 手順が漏れた場合の挙動:
 

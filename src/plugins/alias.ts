@@ -4,7 +4,9 @@ import type { ResolvedBrandOptions } from "../types";
 import { normalizePath } from "../options";
 
 /** @brand 系列 alias(指向 shadow 合成目錄)+ 使用者自訂 alias */
-const brandAliases = (ctx: ResolvedBrandOptions): Record<string, string> => ({
+export const brandAliases = (
+  ctx: ResolvedBrandOptions,
+): Record<string, string> => ({
   "@brand": ctx.runtimeDir,
   "@brand-components": path.join(ctx.runtimeDir, "components"),
   "@brand-router": path.join(ctx.runtimeDir, "extra-router"),

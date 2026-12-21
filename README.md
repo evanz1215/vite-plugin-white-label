@@ -552,37 +552,14 @@ Different apps can build in parallel, and so can brands of the same app, as sepa
 
 ## Nuxt
 
-Tested with Nuxt 4.7.1 (Vite 8): the aliases, brand files and `extends` fallbacks, `virtual:white-label`, `DEV`, server-side rendering, hot updates in both the browser and SSR, and `nuxt build`. Nuxt 3 is untested.
+Add the module. It registers the plugin and does the Nuxt-specific wiring for you:
 
 ```ts
 // nuxt.config.ts
-import { fileURLToPath } from "node:url";
-import { whiteLabel } from "vite-plugin-white-label";
-
-// Nuxt loads .env before this file, so the active brand is in process.env.
-// The fallback must match the plugin's defaultBrand
-const brand = process.env.VITE_BRAND ?? "default";
-const runtime = fileURLToPath(
-  new URL(`./app/.runtime/${brand}/brand`, import.meta.url),
-);
-
 export default defineNuxtConfig({
-  vite: {
-    // Nuxt 4's Vite root is app/, so brandsDir points back at the project root
-    plugins: [whiteLabel({ brandsDir: "../brands" })],
-  },
-  // For type checking: Nuxt generates the tsconfig, so the aliases and types are declared here
-  alias: {
-    "@brand": runtime,
-    "@brand-components": `${runtime}/components`,
-    "@brand-router": `${runtime}/extra-router`,
-    "@brand-assets": `${runtime}/assets`,
-  },
-  typescript: {
-    tsConfig: {
-      compilerOptions: { types: ["vite-plugin-white-label/client"] },
-    },
-  },
+  modules: ["vite-plugin-white-label/nuxt"],
+  // Optional: the same options as whiteLabel()
+  whiteLabel: { defaultBrand: "base" },
 });
 ```
 
@@ -591,14 +568,23 @@ export default defineNuxtConfig({
 "scripts": { "brand": "vite-brand --env-file .env" }
 ```
 
+What the module does:
+
+- **Paths from the project root.** `brands/` and `.runtime/` sit in the project root, as in a plain Vite app, not in Nuxt 4's Vite root `app/`. Relative paths in the options (`brandsDir`, `runtimeDir`, `aliases`, the Tailwind v3 preset) resolve against the project root too. Add `.runtime/` to `.gitignore`.
+- **Aliases and types.** The `@brand` aliases and the `vite-plugin-white-label/client` types go into the tsconfig Nuxt generates. The `whiteLabel` key in `nuxt.config.ts` is typed.
+- **Brand `public/`.** Nuxt serves `public/` through Nitro, not Vite. The module hands Nitro the merged directory in place of the project's `public/`, so `nuxt dev`, `nuxt build` and `nuxt generate` all serve the same files, and the `public` and `publicExclude` options work as described under [public directory](#public-directory).
+- **Auto-imports** (`ref`, `useHead`, your composables) work inside brand files.
+
 How it differs from a plain Vite app:
 
-- **Where things live.** Paths resolve against Nuxt's Vite root, `app/`, so the runtime directory is `app/.runtime/`: add it to `.gitignore`.
-- **Switching brands.** Keep `VITE_BRAND` in `.env`. Nuxt loads `.env` into `process.env`, which wins over `.env.development`, and it restarts only when `.env` changes. The `--env-file .env` in the script above makes `switch` write there, so Nuxt restarts on the new brand.
-- **Building.** `vite-brand build` runs a plain Vite build and does not work with Nuxt. Build one brand at a time with `VITE_BRAND=client-a nuxt build`.
+- **Switching brands.** Keep `VITE_BRAND` in `.env`: Nuxt loads it into `process.env` before the config, and restarts when it changes. The `--env-file .env` in the script above makes `vite-brand switch` write there. The module takes the brand from `process.env`, falling back to `defaultBrand`.
+- **Building and dev.** `vite-brand build` and `vite-brand dev` run plain Vite and do not work with Nuxt. Build one brand at a time with `VITE_BRAND=client-a nuxt build`.
 - **Page title.** Nuxt has no `index.html`, so `%VITE_TITLE%` does nothing. Use `useHead({ title: brand.title })` with `virtual:white-label`.
-- **Brand `public/`.** Not supported: Nuxt serves `public/` itself. `nuxt dev` does serve the merged brand files through Vite, but `nuxt build` leaves them out, so a page that works in dev breaks in production. Put brand images under the brand's `assets/` and import them through `@brand-assets`.
-- **Type checking.** The aliases above point at the runtime directory, so `nuxt typecheck` checks the active brand only. `create` does not write `tsconfig.brand-<name>.json` for Nuxt projects.
+- **Type checking.** The aliases point at the runtime directory, so `nuxt typecheck` checks the active brand only. `create` does not write `tsconfig.brand-<name>.json` for Nuxt projects.
+
+Tested with Nuxt 4.7.1 (Vite 8): brand files and `extends` fallbacks, `virtual:white-label`, `DEV`, auto-imports in brand files, server-side rendering, hot updates, brand `public/` in dev and in the build output, switching brands through `.env`, `nuxt build` and `nuxt typecheck`. Nuxt 3 is untested.
+
+Without the module, `whiteLabel()` can still be added to `vite.plugins` by hand. Its paths then resolve against `app/`, the aliases and types have to be declared in `nuxt.config.ts`, and brand `public/` files are missing from `nuxt build`.
 
 ## How it works
 
@@ -639,7 +625,7 @@ Otherwise:
 1. Run `vite-brand migrate --dry-run`, then `vite-brand migrate`. It rewrites CSS `@import` / `@source` and JS imports that point into the old directory to `@brand` (`@source "../.runtime/brand"` becomes `@source "@brand"`), deletes the old runtime directories, and lists every other line that still mentions the old path. Pass `--runtime-dir <dir>` when your old `runtimeDir` was not `./.runtime/brand`.
 2. In `vite.config`, remove `publicRuntimeDir`. Remove `runtimeDir` too, or point it one level up (`"./.runtime/brand"` becomes `"./.runtime"`).
 3. Make `.gitignore` ignore the whole runtime directory (`.runtime/`).
-4. In a Nuxt project, update the `runtime` path in `nuxt.config.ts` as shown under [Nuxt](#nuxt).
+4. In a Nuxt project, switch to the module as shown under [Nuxt](#nuxt): it replaces the plugin entry, the aliases and the `runtime` path in `nuxt.config.ts`. `brands/` and `.runtime/` then sit in the project root instead of `app/`.
 
 What you will see if a step is missed:
 
