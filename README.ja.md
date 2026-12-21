@@ -189,7 +189,7 @@ pnpm brand build --all             # すべてのブランド
 pnpm brand build --all --mode staging  # Vite の mode:.env.staging を読む
 ```
 
-各ブランドがそれぞれ完全なサイトとして `dist/<brand>/` に出力され、そのまま各クライアントのサイトルートとしてデプロイできます。ブランドは順番にビルドされます(シャドウディレクトリはグローバルなシングルトンのため)が、これは CLI が自動的に処理します。
+各ブランドがそれぞれ完全なサイトとして `dist/<brand>/` に出力され、そのまま各クライアントのサイトルートとしてデプロイできます。ブランドは 1 つずつ順番にビルドされます。
 
 単一ブランドであれば CLI を使わず、環境変数だけで直接ビルドすることも可能です。
 
@@ -208,7 +208,26 @@ vite preview --outDir dist/client-a
 
 `vite preview` はビルド済みの内容を配信するだけです。ブランド設定は読み込まず、`vite-brand switch` を実行しても表示は変わりません。preview 中、本プラグインは何もしないため、同時に動いている dev サーバーの runtime ディレクトリには影響しません。
 
+ブランドごとに専用のランタイムディレクトリがあるため、別々の `vite build` プロセスで異なるブランドを同時にビルドすることもできます(CI のマトリックスやタスクランナーの並列タスクなど)。
+
+```bash
+VITE_BRAND=client-a vite build --outDir dist/client-a --bypass-lock &
+VITE_BRAND=client-b vite build --outDir dist/client-b --bypass-lock &
+wait
+```
+
+新しい Vite 8(8.4 にはあり、8.1 にはありません)は、同じプロジェクトで 2 つ目の `vite build` を `--bypass-lock` なしでは実行しません。このロックがないバージョン(Vite 6、7 と初期の 8)ではフラグを付けないでください。Tailwind v3 用の `tailwind` オプションを使う場合、preset ファイルは全ブランド共通のため、これまでどおり 1 ブランドずつビルドしてください。
+
 > `vite build` を直接実行すると、`dist/` を空にしてから出力するため、`vite-brand build` が生成した `dist/<brand>/` も削除されます。両方を使う場合は、どちらかに別の `--outDir` を指定してください。
+
+### `migrate` — 以前のバージョンからのアップグレード
+
+```bash
+pnpm brand migrate --dry-run   # 変更内容の確認のみ
+pnpm brand migrate
+```
+
+以前の単一ランタイムディレクトリを指すパスを `@brand` alias に書き換え、古いランタイムディレクトリを削除し、手作業で直す必要がある箇所を一覧表示します。詳しくは[ブランドごとのランタイムディレクトリへの移行](#ブランドごとのランタイムディレクトリへの移行)を参照してください。
 
 ### 共通オプション
 
@@ -231,13 +250,12 @@ export default defineConfig({
     vue(),
     whiteLabel({
       brandsDir: "./brands", // ブランドディレクトリ
-      runtimeDir: "./.runtime/brand", // シャドウ合成先ディレクトリ(.gitignore に追加すること)
+      runtimeDir: "./.runtime", // 合成先ディレクトリ。ブランドごとに 1 つ(.gitignore に追加すること)
       envKey: "VITE_BRAND", // 現在のブランドを読み取る環境変数名
       defaultBrand: "default", // 環境変数が未設定の場合のデフォルトブランド
       ignore: [".DS_Store", "public/"], // シャドウに含めないファイル名・パス断片
       public: "merge", // ブランドが使う public の層(下記「public ディレクトリ」参照)
       publicExclude: [], // 全ブランドで除外する public ファイル
-      publicRuntimeDir: "./.runtime/public", // public の合成先ディレクトリ(.gitignore に追加すること)
       tailwind: false, // Tailwind v3 preset の同期(v4 では不要、下記参照)
       aliases: {
         // プロジェクト固有の alias(任意)
@@ -255,12 +273,12 @@ export default defineConfig({
 
 ### 組み込み alias
 
-| alias               | 参照先                      |
-| ------------------- | --------------------------- |
-| `@brand`            | `<runtimeDir>`              |
-| `@brand-components` | `<runtimeDir>/components`   |
-| `@brand-router`     | `<runtimeDir>/extra-router` |
-| `@brand-assets`     | `<runtimeDir>/assets`       |
+| alias               | 参照先                                    |
+| ------------------- | ----------------------------------------- |
+| `@brand`            | `<runtimeDir>/<brand>/brand`              |
+| `@brand-components` | `<runtimeDir>/<brand>/brand/components`   |
+| `@brand-router`     | `<runtimeDir>/<brand>/brand/extra-router` |
+| `@brand-assets`     | `<runtimeDir>/<brand>/brand/assets`       |
 
 ### config.jsonc
 
@@ -322,7 +340,7 @@ declare module "virtual:white-label" {
 
 ### public ディレクトリ
 
-`public/` も他のブランドファイルと同じくファイル単位でマージされます。Vite の `publicDir` は合成ディレクトリ `.runtime/public/public` を指し、次の 3 層から作られます(優先度の高い順):
+`public/` も他のブランドファイルと同じくファイル単位でマージされます。Vite の `publicDir` は合成ディレクトリ `.runtime/<brand>/public` を指し、次の 3 層から作られます(優先度の高い順):
 
 1. ブランド自身の `brands/<brand>/public`
 2. `extends` 先ブランドの `public`
@@ -354,7 +372,7 @@ whiteLabel({
 | `brand`   | ブランド → `extends` 先                |
 | `replace` | ブランド自身の `public` のみ           |
 
-マージで入ってくるがブランドでは提供したくないファイルは、ブランド側で削除できないため `publicExclude` に指定します。ブランドの `public` と `publicExclude` は、そのブランドを継承するブランドには引き継がれず、`virtual:white-label` の `config` にも含まれません。vite config で `publicDir: false` にすると、プロジェクトの層だけがなくなります。合成ディレクトリの場所は `publicRuntimeDir` で設定します(デフォルト `./.runtime/public`。Vite が提供するのはその中の `public` サブディレクトリなので、所有権マーカーが `dist/` にコピーされることはありません)。
+マージで入ってくるがブランドでは提供したくないファイルは、ブランド側で削除できないため `publicExclude` に指定します。ブランドの `public` と `publicExclude` は、そのブランドを継承するブランドには引き継がれず、`virtual:white-label` の `config` にも含まれません。vite config で `publicDir: false` にすると、プロジェクトの層だけがなくなります。合成ディレクトリはブランドファイルの隣、`<runtimeDir>/<brand>/public` にあります。所有権マーカーはその 1 つ上の階層にあるため、`dist/` にコピーされることはありません。
 
 ### Tailwind のブランド対応
 
@@ -500,7 +518,7 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 - Tailwind v4 の設定は変更不要です。`@source "@brand"` はアプリ自身のランタイムディレクトリに解決されます。
 - ハードリンクのため、ブランドパッケージと各アプリは同じパーティションに置く必要があります。1つのリポジトリ内であれば通常は満たされます。
 
-異なるアプリは並列にビルドできます。**同じ**アプリの複数ブランドは `runtimeDir` を共有するため並列にはできません。タスクランナー(Turborepo、Nx、`pnpm -r --parallel`)で並列タスクに分けず、`vite-brand build a b c`(順次)でビルドしてください。
+異なるアプリは並列にビルドできます。同じアプリの複数ブランドも、タスクランナー(Turborepo、Nx、`pnpm -r --parallel`)で別々の `vite build` タスクに分ければ並列にビルドできます。ブランドごとに専用のランタイムディレクトリがあるためです。注意点は `build` の節を参照してください。
 
 ## Nuxt
 
@@ -511,7 +529,12 @@ Nuxt 4.7.1(Vite 8)で検証済み:エイリアス、ブランドファイルと 
 import { fileURLToPath } from "node:url";
 import { whiteLabel } from "vite-plugin-white-label";
 
-const runtime = fileURLToPath(new URL("./app/.runtime/brand", import.meta.url));
+// Nuxt はこのファイルより先に .env を読み込むため、現在のブランドは process.env にあります。
+// フォールバック値はプラグインの defaultBrand と一致させてください
+const brand = process.env.VITE_BRAND ?? "default";
+const runtime = fileURLToPath(
+  new URL(`./app/.runtime/${brand}/brand`, import.meta.url),
+);
 
 export default defineNuxtConfig({
   vite: {
@@ -549,7 +572,7 @@ export default defineNuxtConfig({
 
 ## 仕組み
 
-起動時に `brands/<brand>` 配下のファイルを **ハードリンク** で `<runtimeDir>` に接続します。ブランドが `extends` を設定している場合、継承先ブランドのファイルは「現在のブランドで上書きされていない」場合にのみリンクされます。`@brand` 系の alias はこの合成後のディレクトリを指すため、業務コードは「現在どのブランドか」を意識する必要がありません。
+起動時に `brands/<brand>` 配下のファイルを **ハードリンク** で `<runtimeDir>/<brand>/brand` に接続します。ブランドが `extends` を設定している場合、継承先ブランドのファイルは「現在のブランドで上書きされていない」場合にのみリンクされます。`@brand` 系の alias はこの合成後のディレクトリを指すため、業務コードは「現在どのブランドか」を意識する必要がありません。
 
 dev モードでは Vite の `server.watcher` がリンクを維持し、HMR をトリガーします。モジュールグラフが保持しているのは runtime 側のパスなので、`brands/` 配下のファイルイベントが発生してリンクの更新が完了した後、プラグインが対応する runtime モジュールを特定して能動的にリロードします(フレームワーク非依存で `.vue` / `.tsx` / CSS すべてに共通)。エディタがアトミック書き込み(一時ファイルに書いてから rename する方式、例:JetBrains の safe write)で保存すると inode が入れ替わりハードリンクが古い内容を指したままになりますが、プラグインは inode の変化を検知して自動的に再リンクします。
 
@@ -566,7 +589,34 @@ dev モードでは Vite の `server.watcher` がリンクを維持し、HMR を
 - `brands/` と `runtimeDir` は **同一のファイルシステムパーティション** 上に存在する必要があります(ハードリンクの制約)。パーティションをまたぐ場合は自動的にコピーへフォールバックしますが、そのモードではファイル内容の変更が自動的に同期されません。
 - ブランド継承は1階層のみです。`extends` 先のブランドがさらに `extends` を持っていても再帰的には解決されません。その場合プラグインは警告を出します。`vite-brand isolate <ブランド>` で中間のブランドを独立したブランドにできます。
 - 継承はファイル単位です:ブランドのファイルは `extends` 先ブランドの同じパスのファイルを丸ごと置き換え、内容はマージされません。JSON や CSS を上書きする場合は、必要な内容をすべて含めてください。
-- `runtimeDir` と `publicRuntimeDir`(デフォルト `.runtime/brand`、`.runtime/public`)は生成物用のディレクトリです。`.runtime/` を `.gitignore` に追加してください。
+- `runtimeDir`(デフォルト `.runtime`)は生成物用のディレクトリで、ブランドごとにサブディレクトリが作られます。`.runtime/` を `.gitignore` に追加してください。削除されたブランドのディレクトリは、プラグインの次回起動時に削除されます。
+
+## ブランドごとのランタイムディレクトリへの移行
+
+以前のバージョンでは、現在のブランドを全ブランド共通の 1 つのディレクトリ `.runtime/brand` に合成していました。現在はブランドごとに専用のディレクトリがあります。
+
+|                               | 以前                                                          | 現在                                                          |
+| ----------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
+| ブランドファイル(`@brand`)    | `.runtime/brand`                                              | `.runtime/<brand>/brand`                                      |
+| Vite の `publicDir`           | `.runtime/public/public`                                      | `.runtime/<brand>/public`                                     |
+| `runtimeDir` オプション       | ブランドファイルのディレクトリ(デフォルト `./.runtime/brand`) | 全ブランドのディレクトリを置くルート(デフォルト `./.runtime`) |
+| `publicRuntimeDir` オプション | public ディレクトリの親                                       | 削除                                                          |
+
+`@brand` 系の alias だけを使い、オプションがデフォルトのままのプロジェクトは変更不要です。古い `.runtime/brand` と `.runtime/public` は、プラグインの初回起動時に自動で削除されます。
+
+それ以外の場合:
+
+1. `vite-brand migrate --dry-run` で確認してから `vite-brand migrate` を実行します。古いディレクトリを指す CSS の `@import` / `@source` と JS の import を `@brand` に書き換え(`@source "../.runtime/brand"` は `@source "@brand"` になります)、古いランタイムディレクトリを削除し、古いパスに触れている残りの行をすべて一覧表示します。以前の `runtimeDir` が `./.runtime/brand` でなかった場合は `--runtime-dir <dir>` を指定してください。
+2. `vite.config` から `publicRuntimeDir` を削除します。`runtimeDir` も削除するか、1 つ上の階層に変更します(`"./.runtime/brand"` → `"./.runtime"`)。
+3. `.gitignore` でランタイムディレクトリ全体(`.runtime/`)を無視します。
+4. Nuxt プロジェクトでは、[Nuxt](#nuxt) の節のとおり `nuxt.config.ts` の `runtime` パスを更新します。
+
+手順が漏れた場合の挙動:
+
+- CSS がまだパスでランタイムディレクトリを指している場合、ビルドはファイルと該当の記述を示すエラーで停止します。このチェックがなければ `@source` は何も報告せずに失敗し、ブランドのクラスが CSS から抜け落ちます。
+- オプションに `publicRuntimeDir` が残っている場合や、`runtimeDir` がまだ古いブランドディレクトリを指している場合、プラグインは変更すべき内容を示すエラーで停止します。
+
+モジュールのパスが変わるため、コードが同じでも**出力ファイル名のハッシュが一度すべて変わります**。アップグレード後の最初のデプロイで、ブラウザと CDN はすべてのアセットを取得し直します。
 
 ## `defineBrandConfig` からの移行
 

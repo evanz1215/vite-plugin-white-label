@@ -189,7 +189,7 @@ pnpm brand build --all             # 所有品牌
 pnpm brand build --all --mode staging  # Vite 的 mode:讀取 .env.staging
 ```
 
-每個品牌各自輸出完整站點到 `dist/<brand>/`,可直接部署為各客戶的站台根目錄。品牌間依序打包(shadow 目錄是全域單例),CLI 已處理。
+每個品牌各自輸出完整站點到 `dist/<brand>/`,可直接部署為各客戶的站台根目錄。品牌會一個接一個建置。
 
 單一品牌也可以不走 CLI,直接用環境變數:
 
@@ -208,7 +208,26 @@ vite preview --outDir dist/client-a
 
 `vite preview` 只提供已經建置好的內容:它不讀品牌設定,`vite-brand switch` 也不會改變它顯示的內容。preview 期間本套件不做任何事,所以同時在跑的 dev server 的 runtime 目錄不會被動到。
 
+每個品牌有自己的 runtime 目錄,所以也可以用各自獨立的 `vite build` 行程同時建置不同品牌,例如 CI 的 matrix 或 task runner 的平行 task:
+
+```bash
+VITE_BRAND=client-a vite build --outDir dist/client-a --bypass-lock &
+VITE_BRAND=client-b vite build --outDir dist/client-b --bypass-lock &
+wait
+```
+
+較新的 Vite 8(8.4 有,8.1 沒有)不允許同一個專案同時跑第二個 `vite build`,要加 `--bypass-lock`。沒有這把鎖的版本(Vite 6、7 與早期的 8)不要加這個參數。使用 Tailwind v3 的 `tailwind` 選項時,preset 檔是所有品牌共用的,這種專案仍然要一次建置一個品牌。
+
 > 裸跑 `vite build` 會輸出到 `dist/` 並先清空它,`vite-brand build` 產生的 `dist/<brand>/` 也會一併被刪除。兩者都要用時,請替其中一個指定別的 `--outDir`。
+
+### `migrate` — 從舊版升級
+
+```bash
+pnpm brand migrate --dry-run   # 只列出會改什麼
+pnpm brand migrate
+```
+
+把指進舊的單一 runtime 目錄的路徑改寫成 `@brand` alias,刪掉舊的 runtime 目錄,並列出還需要手動修改的地方。詳見[升級到各品牌自己的 runtime 目錄](#升級到各品牌自己的-runtime-目錄)。
 
 ### 通用選項
 
@@ -231,13 +250,12 @@ export default defineConfig({
     vue(),
     whiteLabel({
       brandsDir: "./brands", // 品牌目錄
-      runtimeDir: "./.runtime/brand", // shadow 合成目錄(記得加進 .gitignore)
+      runtimeDir: "./.runtime", // 合成目錄,每個品牌一個(記得加進 .gitignore)
       envKey: "VITE_BRAND", // 讀取當前品牌的環境變數名
       defaultBrand: "default", // 環境變數未設定時的預設品牌
       ignore: [".DS_Store", "public/"], // 不進 shadow 的檔名/路徑片段
       public: "merge", // 品牌使用哪幾層 public(見下方「public 目錄」)
       publicExclude: [], // 所有品牌都不要的 public 檔案
-      publicRuntimeDir: "./.runtime/public", // public 合成目錄(記得加進 .gitignore)
       tailwind: false, // Tailwind v3 preset 同步(v4 不需要,見下方)
       aliases: {
         // 專案私有 alias(可選)
@@ -255,12 +273,12 @@ export default defineConfig({
 
 ### 內建 alias
 
-| alias               | 指向                        |
-| ------------------- | --------------------------- |
-| `@brand`            | `<runtimeDir>`              |
-| `@brand-components` | `<runtimeDir>/components`   |
-| `@brand-router`     | `<runtimeDir>/extra-router` |
-| `@brand-assets`     | `<runtimeDir>/assets`       |
+| alias               | 指向                                      |
+| ------------------- | ----------------------------------------- |
+| `@brand`            | `<runtimeDir>/<brand>/brand`              |
+| `@brand-components` | `<runtimeDir>/<brand>/brand/components`   |
+| `@brand-router`     | `<runtimeDir>/<brand>/brand/extra-router` |
+| `@brand-assets`     | `<runtimeDir>/<brand>/brand/assets`       |
 
 ### config.jsonc
 
@@ -322,7 +340,7 @@ declare module "virtual:white-label" {
 
 ### public 目錄
 
-`public/` 和其他品牌檔案一樣逐檔合併。Vite 的 `publicDir` 會指向合成目錄 `.runtime/public/public`,由三層組成,優先順序由高到低:
+`public/` 和其他品牌檔案一樣逐檔合併。Vite 的 `publicDir` 會指向合成目錄 `.runtime/<brand>/public`,由三層組成,優先順序由高到低:
 
 1. 品牌自己的 `brands/<brand>/public`
 2. `extends` 品牌的 `public`
@@ -354,7 +372,7 @@ whiteLabel({
 | `brand`   | 品牌 → `extends` 品牌        |
 | `replace` | 只有品牌自己的 `public`      |
 
-會被合併進來、但品牌不想提供的檔案,品牌沒辦法刪掉,請改列在 `publicExclude`。品牌的 `public` 與 `publicExclude` 不會被繼承它的品牌沿用,也不會出現在 `virtual:white-label` 的 `config` 裡。vite config 設成 `publicDir: false` 只會拿掉專案這一層。合成目錄的位置由 `publicRuntimeDir` 設定(預設 `./.runtime/public`;Vite 提供的是其中的 `public` 子目錄,所有權標記檔因此不會被複製進 `dist/`)。
+會被合併進來、但品牌不想提供的檔案,品牌沒辦法刪掉,請改列在 `publicExclude`。品牌的 `public` 與 `publicExclude` 不會被繼承它的品牌沿用,也不會出現在 `virtual:white-label` 的 `config` 裡。vite config 設成 `publicDir: false` 只會拿掉專案這一層。合成目錄和品牌檔案放在一起,位於 `<runtimeDir>/<brand>/public`;所有權標記檔在它的上一層,因此不會被複製進 `dist/`。
 
 ### Tailwind 品牌化
 
@@ -500,7 +518,7 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 - Tailwind v4 的設定不用改:`@source "@brand"` 會解析到 app 自己的 runtime 目錄。
 - 品牌 package 與各 app 必須在同一個分割區(hard link 的限制),同一個 repo 內通常都成立。
 
-不同 app 可以平行建置;**同一個** app 的多個品牌不行,因為它們共用同一個 `runtimeDir`。請用 `vite-brand build a b c`(依序建置),不要在 task runner(Turborepo、Nx、`pnpm -r --parallel`)裡拆成平行的 task。
+不同 app 可以平行建置;同一個 app 的多個品牌也可以,在 task runner(Turborepo、Nx、`pnpm -r --parallel`)裡拆成各自的 `vite build` task 即可,因為每個品牌有自己的 runtime 目錄。注意事項見 [`build`](#build--多品牌批次打包) 一節。
 
 ## Nuxt
 
@@ -511,7 +529,12 @@ whiteLabel({ brandsDir: "../../packages/brands" });
 import { fileURLToPath } from "node:url";
 import { whiteLabel } from "vite-plugin-white-label";
 
-const runtime = fileURLToPath(new URL("./app/.runtime/brand", import.meta.url));
+// Nuxt 會在這個檔案之前載入 .env,所以 process.env 裡有目前的品牌。
+// 預設值要和 plugin 的 defaultBrand 一致
+const brand = process.env.VITE_BRAND ?? "default";
+const runtime = fileURLToPath(
+  new URL(`./app/.runtime/${brand}/brand`, import.meta.url),
+);
 
 export default defineNuxtConfig({
   vite: {
@@ -549,7 +572,7 @@ export default defineNuxtConfig({
 
 ## 運作原理
 
-啟動時將 `brands/<brand>` 的檔案以 **hard link** 連進 `<runtimeDir>`;若品牌設定 `extends`,繼承品牌的檔案僅在「未被當前品牌覆蓋」時補鏈。`@brand` 系列 alias 指向合成後的目錄,業務程式碼因此對「當前是哪個品牌」無感。
+啟動時將 `brands/<brand>` 的檔案以 **hard link** 連進 `<runtimeDir>/<brand>/brand`;若品牌設定 `extends`,繼承品牌的檔案僅在「未被當前品牌覆蓋」時補鏈。`@brand` 系列 alias 指向合成後的目錄,業務程式碼因此對「當前是哪個品牌」無感。
 
 dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛的是 runtime 路徑,`brands/` 的檔案事件在連結維護完成後,由 plugin 對應到 runtime 模組主動 reload(框架無關,`.vue`/`.tsx`/CSS 通用)。編輯器以原子寫入存檔(先寫暫存檔再 rename,如 JetBrains 的 safe write)會換掉 inode 造成 hard link 指向舊內容,plugin 會比對 inode 自動重連。
 
@@ -566,7 +589,34 @@ dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛�
 - `brands/` 與 `runtimeDir` 必須位於**同一磁碟分割區**(hard link 限制);跨分割區時自動 fallback 為 copy,但該模式下內容修改不會自動同步。
 - 品牌繼承只有一層:`extends` 指向的品牌自己的 `extends` 不會被遞迴解析。遇到這種設定時 plugin 會發出警告;可用 `vite-brand isolate <品牌>` 把中間那個品牌獨立成完整品牌。
 - 繼承以檔案為單位:品牌的檔案會整份取代 `extends` 品牌同路徑的檔案,檔案內容不會合併;覆蓋 JSON 或 CSS 檔時,需要的內容都得自己帶齊。
-- `runtimeDir` 與 `publicRuntimeDir`(預設 `.runtime/brand`、`.runtime/public`)是產物目錄,請把 `.runtime/` 加進 `.gitignore`。
+- `runtimeDir`(預設 `.runtime`)是產物目錄,每個品牌一個子目錄,請把 `.runtime/` 加進 `.gitignore`。品牌被刪掉後,它的目錄會在 plugin 下次啟動時清掉。
+
+## 升級到各品牌自己的 runtime 目錄
+
+舊版會把目前的品牌合成到同一個目錄 `.runtime/brand`,所有品牌共用。現在每個品牌有自己的目錄:
+
+|                         | 舊版                                    | 現在                                      |
+| ----------------------- | --------------------------------------- | ----------------------------------------- |
+| 品牌檔案(`@brand`)      | `.runtime/brand`                        | `.runtime/<brand>/brand`                  |
+| Vite 的 `publicDir`     | `.runtime/public/public`                | `.runtime/<brand>/public`                 |
+| `runtimeDir` 選項       | 品牌檔案的目錄(預設 `./.runtime/brand`) | 放所有品牌目錄的根目錄(預設 `./.runtime`) |
+| `publicRuntimeDir` 選項 | public 目錄的上一層                     | 已移除                                    |
+
+只用 `@brand` 系列 alias、選項都用預設值的專案不需要修改:舊的 `.runtime/brand` 與 `.runtime/public` 會在 plugin 第一次啟動時自動刪除。
+
+其他情況:
+
+1. 執行 `vite-brand migrate --dry-run`,確認後執行 `vite-brand migrate`。它會把 CSS 的 `@import` / `@source` 與 JS 的 import 中指進舊目錄的路徑改寫成 `@brand`(`@source "../.runtime/brand"` 變成 `@source "@brand"`),刪掉舊的 runtime 目錄,並列出其他還提到舊路徑的每一行。舊的 `runtimeDir` 不是 `./.runtime/brand` 時,加上 `--runtime-dir <目錄>`。
+2. 在 `vite.config` 移除 `publicRuntimeDir`。`runtimeDir` 也一併移除,或改成往上一層(`"./.runtime/brand"` 改成 `"./.runtime"`)。
+3. 讓 `.gitignore` 忽略整個 runtime 目錄(`.runtime/`)。
+4. Nuxt 專案要照 [Nuxt](#nuxt) 一節更新 `nuxt.config.ts` 裡的 `runtime` 路徑。
+
+漏掉步驟時會看到的情況:
+
+- CSS 還用路徑指進 runtime 目錄時,建置會停下來並指出檔案與語句。沒有這道檢查的話,`@source` 會靜默失敗,品牌的 class 就從 CSS 裡消失。
+- 選項裡還有 `publicRuntimeDir`,或 `runtimeDir` 還指著舊的品牌目錄時,plugin 會停下來並說明要改什麼。
+
+模組路徑變了,所以即使程式碼相同,**輸出檔名的 hash 會全部改變一次**:升級後第一次部署,瀏覽器與 CDN 會重新下載所有資源。
 
 ## 從 `defineBrandConfig` 遷移
 

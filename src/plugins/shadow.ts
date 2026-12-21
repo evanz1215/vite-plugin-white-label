@@ -18,15 +18,16 @@ import {
 } from "../options";
 
 /**
- * Shadow plugin:建立並維護 .runtime/brand 硬連結合成目錄。
+ * Shadow plugin:建立並維護 .runtime/<brand>/ 硬連結合成目錄(品牌檔案與 public)。
  * 移植自 .xgi/core/vite/plugins/xgi-plugin-shadow;
  * dev 監聽改用 Vite 自帶的 server.watcher(生命週期由 Vite 管理),不另起 chokidar。
  */
 
 /**
- * shadow 目錄的所有權標記。runtimeDir 是使用者可設定的選項,而 createShadow
- * 會刪掉其中不屬於當前品牌的一切 —— 誤設成 "./src" 就等於刪光原始碼。
- * 有此標記才視為本套件所建。
+ * 品牌合成目錄(<runtimeDir>/<brand>)的所有權標記。runtimeDir 是使用者可設定的選項,
+ * 而同步時會刪掉其中多餘的一切 —— 誤設成專案根目錄,名為 src 的品牌就等於刪光原始碼。
+ * 有此標記才視為本套件所建。標記放在品牌檔案與 public 的上一層,不能跟 public 檔案
+ * 放一起:Vite 建置時會把 public 目錄整個複製進 outDir,標記會跟著出現在網站上。
  */
 export const MARKER = ".vite-plugin-white-label";
 
@@ -45,25 +46,81 @@ const escapeHtml = (s: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;"); // 單引號屬性 content='…' 同樣要擋
 
+/** 品牌合成目錄底下由本套件管理的項目 */
+const OWNED = new Set([MARKER, "brand", "public"]);
+
+const hasMarker = (dir: string) => existsSync(path.join(dir, MARKER));
+
 /**
- * 確認 runtimeDir 可以由本套件管理,並放上 marker;拒絕動不是自己建立的目錄。
+ * 確認當前品牌的合成目錄可以由本套件管理,並放上 marker;拒絕動不是自己建立的目錄。
  * marker 已存在就不再寫:每寫一次都是一個檔案事件。
  */
-const claimRuntimeDir = async (runtimeDir: string) => {
-  if (existsSync(runtimeDir)) {
+const claimRuntimeDir = async (ctx: ResolvedBrandOptions) => {
+  // 舊版的 runtimeDir 就是品牌檔案的目錄,marker 直接放在裡面。設定沒改的話
+  // (runtimeDir: "./.runtime/brand"),新版會把品牌目錄建在舊的合成結果裡面
+  if (hasMarker(ctx.runtimeRoot)) {
+    throw new Error(
+      `[vite-plugin-white-label] runtimeDir (${ctx.runtimeRoot}) holds the runtime files of an older version. ` +
+        `runtimeDir is now the directory that holds one directory per brand (default "./.runtime"): ` +
+        `remove the runtimeDir option or point it one level up, then delete ${ctx.runtimeRoot}. ` +
+        `Run vite-brand migrate to update the paths in your project.`,
+    );
+  }
+  const dir = ctx.brandRuntimeDir;
+  if (existsSync(dir)) {
     // 空目錄接手沒有任何損失,不必有 marker 也放行 —— 否則 git checkout 之後
-    // 留下的空 .runtime/brand 會直接擋住 dev server。
-    const entries = await fs.readdir(runtimeDir);
+    // 留下的空目錄會直接擋住 dev server。
+    const entries = await fs.readdir(dir);
+    if (!entries.includes(MARKER)) {
+      const all = await fs.readdir(dir, {
+        recursive: true,
+        withFileTypes: true,
+      });
+      if (all.every((e) => e.isDirectory())) entries.length = 0;
+    }
     if (entries.length > 0 && !entries.includes(MARKER)) {
       throw new Error(
-        `runtimeDir already exists and was not created by vite-plugin-white-label, refusing to delete it: ${runtimeDir}` +
+        `[vite-plugin-white-label] ${dir} already exists and was not created by vite-plugin-white-label, refusing to delete it.` +
           `\nTo use this directory anyway, empty it yourself first.`,
       );
     }
+    // 不屬於新結構的項目:舊版留在 .runtime/brand、.runtime/public 裡的合成結果
+    // (品牌剛好叫 brand 或 public 時會落在這裡)
+    await Promise.all(
+      entries
+        .filter((name) => !OWNED.has(name))
+        .map((name) =>
+          fs.rm(path.join(dir, name), {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+          }),
+        ),
+    );
   }
-  await fs.mkdir(runtimeDir, { recursive: true });
-  const marker = path.join(runtimeDir, MARKER);
+  await fs.mkdir(dir, { recursive: true });
+  const marker = path.join(dir, MARKER);
   if (!existsSync(marker)) await fs.writeFile(marker, "");
+};
+
+/**
+ * 刪掉已經不存在的品牌留下的合成目錄。只刪有 marker 的:runtimeDir 底下其他東西不是
+ * 本套件建的。舊版的 .runtime/brand 與 .runtime/public 也有 marker,會在這裡一併清掉。
+ *
+ * 其他品牌的目錄一律不動:同一個專案的不同品牌可能正在別的行程裡建置或開著 dev server。
+ */
+const removeStaleBrandDirs = async (ctx: ResolvedBrandOptions) => {
+  const entries = await fs
+    .readdir(ctx.runtimeRoot, { withFileTypes: true })
+    .catch(() => []);
+  await Promise.all(
+    entries.map((e) => {
+      const dir = path.join(ctx.runtimeRoot, e.name);
+      if (!e.isDirectory() || !hasMarker(dir)) return;
+      if (isDir(path.join(ctx.brandsDir, e.name))) return;
+      return fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    }),
+  );
 };
 
 let tmpSeq = 0;
@@ -137,7 +194,7 @@ const linkFile = async (src: string, dest: string) => {
 };
 
 /**
- * 刪掉 runtimeDir 中不在 wanted(相對路徑 → 來源)裡的檔案與目錄,marker 除外。
+ * 刪掉 runtimeDir 中不在 wanted(相對路徑 → 來源)裡的檔案與目錄。
  * 只刪多餘的:仍然需要的檔案留在原地,交給 linkFile 判斷要不要換。
  */
 const pruneRuntimeDir = async (
@@ -158,7 +215,6 @@ const pruneRuntimeDir = async (
     entries.map((e) => {
       const abs = path.join(e.parentPath, e.name);
       const rel = path.relative(runtimeDir, abs);
-      if (rel === MARKER) return;
       // 檔案換成同名目錄(或反過來)時,舊的那一個在這裡被刪掉
       const keep = e.isDirectory() ? wantedDirs.has(rel) : wanted.has(rel);
       if (keep) return;
@@ -229,7 +285,8 @@ export const createShadow = async (
   brandConfig: BrandConfig,
 ) => {
   checkBrandDirs(ctx, brandConfig);
-  await claimRuntimeDir(ctx.runtimeDir);
+  await claimRuntimeDir(ctx);
+  await removeStaleBrandDirs(ctx);
 
   const wanted = new Map<string, string>();
   const collect = async (brand: string) => {
@@ -253,6 +310,7 @@ export const createShadow = async (
 
 /** 讓 dir 的內容剛好是 wanted(相對路徑 → 來源):刪多餘的,其餘逐檔 linkFile */
 const syncDir = async (dir: string, wanted: Map<string, string>) => {
+  await fs.mkdir(dir, { recursive: true });
   await pruneRuntimeDir(dir, wanted);
   // 每個目的路徑互不重疊,可平行處理。用 allSettled 等全部結束才回報失敗:
   // Promise.all 會在第一個失敗時就 reject,其他檔案還在重試 rename,
@@ -263,14 +321,6 @@ const syncDir = async (dir: string, wanted: Map<string, string>) => {
   const failed = results.find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
 };
-
-/**
- * Vite 實際使用的 public 目錄。放在 publicRuntimeDir 底下一層:所有權 marker 放在
- * publicRuntimeDir,不能跟 public 檔案放一起 —— Vite 建置時會把 public 目錄整個
- * 複製進 outDir,marker 會跟著出現在網站上。
- */
-export const servedPublicDir = (ctx: ResolvedBrandOptions) =>
-  path.join(ctx.publicRuntimeDir, "public");
 
 /** 品牌實際採用的 public 設定:品牌 config.jsonc 覆蓋 plugin 選項,不繼承 extends 品牌的 */
 export const publicSettings = (
@@ -325,9 +375,7 @@ export const createPublicShadow = async (
   ctx: ResolvedBrandOptions,
   brandConfig: BrandConfig,
 ) => {
-  await claimRuntimeDir(ctx.publicRuntimeDir);
-  const served = servedPublicDir(ctx);
-  await fs.mkdir(served, { recursive: true });
+  await claimRuntimeDir(ctx);
   const { exclude } = publicSettings(ctx, brandConfig);
 
   const wanted = new Map<string, string>();
@@ -344,7 +392,7 @@ export const createPublicShadow = async (
       if (!isPublicExcluded(ctx, exclude, rel)) wanted.set(rel, src);
     }
   }
-  await syncDir(served, wanted);
+  await syncDir(ctx.publicRuntimeDir, wanted);
 };
 
 /**
@@ -365,7 +413,7 @@ export const syncPublicFile = async (
   const { exclude } = publicSettings(ctx, brandConfig);
   if (isPublicExcluded(ctx, exclude, rel)) return true;
 
-  const target = path.join(servedPublicDir(ctx), rel);
+  const target = path.join(ctx.publicRuntimeDir, rel);
   for (const dir of [...layers].reverse()) {
     const src = path.join(dir, rel);
     if (statSync(src, { throwIfNoEntry: false })?.isFile()) {
@@ -584,7 +632,7 @@ export const shadowPlugin = (
      * <root>/public)成為合成的其中一層,在 context 解析時已記為 projectPublicDir。
      */
     config() {
-      return { publicDir: servedPublicDir(getCtx()) };
+      return { publicDir: getCtx().publicRuntimeDir };
     },
 
     async configResolved() {

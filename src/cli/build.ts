@@ -1,7 +1,7 @@
 /**
  * 多品牌批次打包。
  * 移植自 .xgi/core/cli/themeBuilder.ts:每個品牌設 VITE_BRAND 後呼叫 Vite build API,
- * 輸出到 <outDir>/<brand>/。必須依序執行(shadow 的 .runtime/brand 是全域單例)。
+ * 輸出到 <outDir>/<brand>/。依序執行:品牌由 process.env 傳給 plugin,同一個行程一次只能有一個。
  */
 import path from "path";
 import { existsSync } from "fs";

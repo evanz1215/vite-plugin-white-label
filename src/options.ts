@@ -82,10 +82,15 @@ export const resolveOptions = (
     options.publicExclude,
   );
 
-  const publicRuntimeDir = path.resolve(
-    root,
-    options.publicRuntimeDir ?? "./.runtime/public",
-  );
+  // 舊版的選項:public 合成目錄現在固定在品牌的合成目錄底下
+  if ("publicRuntimeDir" in options) {
+    throw new Error(
+      `[vite-plugin-white-label] The publicRuntimeDir option was removed: the public directory is now composed in <runtimeDir>/<brand>/public. ` +
+        `Remove the option (see "Migrating to per-brand runtime directories" in the README).`,
+    );
+  }
+  const runtimeRoot = path.resolve(root, options.runtimeDir ?? "./.runtime");
+  const brandRuntimeDir = path.join(runtimeRoot, brand);
   // 與 Vite 相同:false 或空字串代表不用 public 目錄,相對路徑以 root 解析
   const projectPublicDir =
     publicDir === false || publicDir === ""
@@ -93,24 +98,26 @@ export const resolveOptions = (
       : path.resolve(root, publicDir ?? "public");
 
   // 合成目錄在專案 public 裡面的話(publicDir: "."),合併時會把自己也讀進來
-  if (projectPublicDir && relInOrSame(projectPublicDir, publicRuntimeDir)) {
+  if (projectPublicDir && relInOrSame(projectPublicDir, runtimeRoot)) {
     throw new Error(
-      `[vite-plugin-white-label] publicRuntimeDir (${publicRuntimeDir}) is inside the public directory (${projectPublicDir}). ` +
-        `Point publicDir at a dedicated directory, or move publicRuntimeDir outside it.`,
+      `[vite-plugin-white-label] runtimeDir (${runtimeRoot}) is inside the public directory (${projectPublicDir}). ` +
+        `Point publicDir at a dedicated directory, or move runtimeDir outside it.`,
     );
   }
 
   return {
     brandsDir: path.resolve(root, options.brandsDir ?? "./brands"),
-    runtimeDir: path.resolve(root, options.runtimeDir ?? "./.runtime/brand"),
+    runtimeRoot,
+    brandRuntimeDir,
+    runtimeDir: path.join(brandRuntimeDir, "brand"),
+    publicRuntimeDir: path.join(brandRuntimeDir, "public"),
     brand,
     ignore: options.ignore ?? DEFAULT_IGNORE,
     public: options.public ?? "merge",
     publicExclude: options.publicExclude ?? [],
-    publicRuntimeDir,
     // 指向合成目錄本身的話(框架把上一次解析的設定帶進來)不能再當來源,否則會自己合併自己
     projectPublicDir:
-      projectPublicDir && relInOrSame(publicRuntimeDir, projectPublicDir)
+      projectPublicDir && relInOrSame(runtimeRoot, projectPublicDir)
         ? undefined
         : projectPublicDir,
     tailwind: options.tailwind

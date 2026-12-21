@@ -101,11 +101,15 @@ describe("createShadow", () => {
         .map(String)
         .map((f) => f.replaceAll("\\", "/"))
         .sort(),
-    ).toEqual(["components", "components/Logo.vue", MARKER].sort());
+    ).toEqual(["components", "components/Logo.vue"].sort());
+    // marker 在品牌檔案的上一層,不混在品牌檔案裡
+    expect(existsSync(path.join(ctx.brandRuntimeDir, MARKER))).toBe(true);
   });
 });
 
-describe("重建時差異同步(切換品牌不閃斷)", () => {
+// 每個品牌有自己的合成目錄,切換品牌不再共用同一個目錄;但同一個目錄仍會被重建
+// (dev server 重啟、改了 extends)。這裡固定目錄、換來源品牌,測的是重建的做法
+describe("重建時差異同步(同一個目錄換內容不閃斷)", () => {
   const ino = async (p: string) => (await fs.stat(p, { bigint: true })).ino;
 
   /** base 有兩個共用檔,a / b 兩個品牌各自覆蓋 Logo,a 另有自己獨有的 Promo */
@@ -121,14 +125,15 @@ describe("重建時差異同步(切換品牌不閃斷)", () => {
     await write("brands/b/components/Logo.vue", "b-logo");
     const as = (brand: string) => ({ ...ctx, brand });
     const rt = (rel: string) => path.join(ctx.runtimeDir, rel);
-    return { root, ctx, as, rt };
+    const marker = path.join(ctx.brandRuntimeDir, MARKER);
+    return { root, ctx, as, rt, marker };
   };
 
   it("兩個品牌共用的檔案:inode 不變(不產生任何事件),其餘換成新品牌的", async () => {
-    const { as, rt } = await setupSwitch();
+    const { as, rt, marker } = await setupSwitch();
     await createShadow(as("a"), { extends: "base" });
     const sharedBefore = await ino(rt("views/Home.vue"));
-    const markerBefore = (await fs.stat(rt(MARKER))).mtimeMs;
+    const markerBefore = (await fs.stat(marker)).mtimeMs;
     // 重連到同一個來源 inode 也不變,所以另外確認共用檔根本沒被重連
     const link = vi.spyOn(fs, "link");
     onTestFinished(() => link.mockRestore());
@@ -139,7 +144,7 @@ describe("重建時差異同步(切換品牌不閃斷)", () => {
     expect(relinked).toEqual(["Logo.vue"]);
 
     expect(await ino(rt("views/Home.vue"))).toBe(sharedBefore);
-    expect((await fs.stat(rt(MARKER))).mtimeMs).toBe(markerBefore);
+    expect((await fs.stat(marker)).mtimeMs).toBe(markerBefore);
     expect(await fs.readFile(rt("components/Logo.vue"), "utf8")).toBe("b-logo");
     // 舊品牌獨有的檔案與空掉的目錄都清掉
     expect(existsSync(rt("extra"))).toBe(false);
@@ -226,7 +231,7 @@ describe("runtimeDir 所有權防護", () => {
     await expect(createShadow(ctx, {})).resolves.toBeUndefined();
 
     // marker 在重建後仍在
-    expect(existsSync(path.join(ctx.runtimeDir, MARKER))).toBe(true);
+    expect(existsSync(path.join(ctx.brandRuntimeDir, MARKER))).toBe(true);
   });
 
   it("runtimeDir 存在但沒有 marker,內容卻是空的 → 視為可用(dev server 不被擋)", async () => {
@@ -234,7 +239,7 @@ describe("runtimeDir 所有權防護", () => {
     await fs.mkdir(ctx.runtimeDir, { recursive: true });
 
     await expect(createShadow(ctx, {})).resolves.toBeUndefined();
-    expect(existsSync(path.join(ctx.runtimeDir, MARKER))).toBe(true);
+    expect(existsSync(path.join(ctx.brandRuntimeDir, MARKER))).toBe(true);
   });
 });
 

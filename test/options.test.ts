@@ -16,7 +16,13 @@ describe("resolveOptions", () => {
     const ctx = resolveOptions({}, { VITE_BRAND: "client" }, root);
 
     expect(ctx.brandsDir).toBe(path.resolve(root, "./brands"));
-    expect(ctx.runtimeDir).toBe(path.resolve(root, "./.runtime/brand"));
+    // 每個品牌自己的合成目錄:品牌檔案與 public 各一個子目錄
+    expect(ctx.runtimeRoot).toBe(path.resolve(root, "./.runtime"));
+    expect(ctx.brandRuntimeDir).toBe(path.resolve(root, "./.runtime/client"));
+    expect(ctx.runtimeDir).toBe(path.resolve(root, "./.runtime/client/brand"));
+    expect(ctx.publicRuntimeDir).toBe(
+      path.resolve(root, "./.runtime/client/public"),
+    );
     expect(ctx.brand).toBe("client");
     expect(ctx.ignore).toEqual([".DS_Store", "public/"]);
     expect(ctx.tailwind).toBe(false);
@@ -61,7 +67,9 @@ describe("resolveOptions", () => {
     );
 
     expect(ctx.brandsDir).toBe(path.resolve(root, "./skins"));
-    expect(ctx.runtimeDir).toBe(path.resolve(root, "./.tmp/t"));
+    // runtimeDir 選項是根目錄,品牌目錄在它底下
+    expect(ctx.runtimeRoot).toBe(path.resolve(root, "./.tmp/t"));
+    expect(ctx.runtimeDir).toBe(path.resolve(root, "./.tmp/t/default/brand"));
     expect(ctx.ignore).toEqual(["x/"]);
     expect(ctx.aliases).toEqual({
       "@stores": path.resolve(root, "./src/stores"),

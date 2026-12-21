@@ -59,6 +59,40 @@ export const rewriteSourceAliases = (
   return changed ? out : undefined;
 };
 
+/** `@source` 與 `@import` 後面引號包住的路徑 */
+const CSS_PATH_RE = /@(source|import)\s+(?:not\s+)?(["'])([^"']+)\2/g;
+
+const isInside = (base: string, target: string) => {
+  const rel = path.relative(base, target);
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+/**
+ * 找出 CSS 裡用路徑直接指進合成目錄、卻不在當前品牌目錄裡的 `@source` / `@import`
+ * (舊版的寫法:`@source "../.runtime/brand"`),回傳第一個這樣的語句。
+ *
+ * 合成目錄改成每個品牌一個之後,舊路徑不再存在。`@import` 會直接失敗,但訊息只有
+ * 「找不到檔案」;`@source` 則不會報錯,只是品牌的 class 靜靜從 CSS 裡消失 ——
+ * 所以要主動擋下來,告訴使用者改寫成 alias。
+ */
+export const findRuntimePath = (
+  code: string,
+  file: string,
+  ctx: Pick<ResolvedBrandOptions, "runtimeRoot" | "brandRuntimeDir">,
+): string | undefined => {
+  if (!code.includes("@source") && !code.includes("@import")) return;
+  for (const [statement, , , spec] of code.matchAll(CSS_PATH_RE)) {
+    if (!spec.startsWith(".") && !path.isAbsolute(spec)) continue;
+    const target = path.resolve(path.dirname(file), spec);
+    if (
+      isInside(ctx.runtimeRoot, target) &&
+      !isInside(ctx.brandRuntimeDir, target)
+    ) {
+      return statement;
+    }
+  }
+};
+
 /**
  * 注入 @brand 系列 alias + 使用者自訂 alias,並讓 Tailwind 的 `@source` 也能用這些 alias。
  * 移植自 .xgi/core/vite/plugins/xgi-plugin-alias。
@@ -76,7 +110,19 @@ export const aliasPlugin = (getCtx: () => ResolvedBrandOptions): Plugin => ({
     order: "pre",
     handler(code, id) {
       if (!isCss(id)) return;
-      const out = rewriteSourceAliases(code, brandAliases(getCtx()));
+      const ctx = getCtx();
+      const file = id.replace(/[?#].*$/, "");
+      const stale = findRuntimePath(code, file, ctx);
+      if (stale) {
+        const at = stale.startsWith("@source") ? "@source" : "@import";
+        this.error(
+          `[vite-plugin-white-label] ${file} refers to the runtime directory by path: ${stale}\n` +
+            `Each brand now has its own runtime directory, so that path no longer holds the active brand. ` +
+            `Use the alias instead: ${at === "@source" ? '@source "@brand";' : '@import "@brand/<file>";'} ` +
+            `(vite-brand migrate rewrites these for you).`,
+        );
+      }
+      const out = rewriteSourceAliases(code, brandAliases(ctx));
       // 只改了路徑字串,行數不變:不產生 sourcemap
       return out === undefined ? undefined : { code: out, map: null };
     },

@@ -9,7 +9,11 @@ export type PublicMode = "merge" | "brand" | "replace";
 export interface BrandOptions {
   /** 品牌目錄,相對於專案根目錄。預設 "./brands" */
   brandsDir?: string;
-  /** shadow 合成目錄。預設 "./.runtime/brand" */
+  /**
+   * 合成目錄的根目錄,每個品牌在底下有自己的目錄:
+   * `<runtimeDir>/<brand>/brand`(品牌檔案)與 `<runtimeDir>/<brand>/public`。
+   * 預設 "./.runtime"
+   */
   runtimeDir?: string;
   /** 讀取當前品牌的環境變數名。預設 "VITE_BRAND" */
   envKey?: string;
@@ -24,8 +28,6 @@ export interface BrandOptions {
    * 品牌 config.jsonc 的 publicExclude 會加在這份清單之後。預設 []
    */
   publicExclude?: string[];
-  /** public 合成目錄。預設 "./.runtime/public" */
-  publicRuntimeDir?: string;
   /** Tailwind v3 品牌 preset 同步(v4 CSS-first 不需要,品牌 CSS 直接走 shadow)。預設 false */
   tailwind?: boolean | { presetPath?: string };
   /**
@@ -42,12 +44,18 @@ export interface BrandOptions {
 
 export interface ResolvedBrandOptions {
   brandsDir: string;
+  /** 合成目錄的根目錄(runtimeDir 選項),底下每個品牌一個目錄 */
+  runtimeRoot: string;
+  /** 當前品牌的合成目錄 `<runtimeRoot>/<brand>`,所有權 marker 放在這一層 */
+  brandRuntimeDir: string;
+  /** 當前品牌的檔案 `<brandRuntimeDir>/brand`,@brand 系列 alias 指向這裡 */
   runtimeDir: string;
+  /** Vite 實際使用的 public 目錄 `<brandRuntimeDir>/public` */
+  publicRuntimeDir: string;
   brand: string;
   ignore: string[];
   public: PublicMode;
   publicExclude: string[];
-  publicRuntimeDir: string;
   /** 專案自己的 public 目錄(使用者的 publicDir,預設 <root>/public);publicDir: false 時為 undefined */
   projectPublicDir: string | undefined;
   tailwind: false | { presetPath: string };

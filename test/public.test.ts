@@ -12,7 +12,6 @@ import {
   createPublicShadow,
   createWatchHandler,
   MARKER,
-  servedPublicDir,
 } from "../src/plugins/shadow";
 import { readBrandConfig, resolveOptions } from "../src/options";
 import { tempDir } from "./helpers";
@@ -83,7 +82,7 @@ describe("public 目錄合併(經 Vite resolveConfig)", () => {
   it("預設 merge:品牌 → extends → 專案逐檔合併,publicDir 指向合成目錄", async () => {
     const { publicOf, at } = await setup();
     const { publicDir, files } = await publicOf();
-    expect(publicDir).toBe(at(".runtime/public/public"));
+    expect(publicDir).toBe(at(".runtime/client/public"));
     expect(files).toEqual({
       "a.png": "project/a", // 只有專案有
       "b.png": "client/b", // 三層都有:品牌優先
@@ -97,7 +96,7 @@ describe("public 目錄合併(經 Vite resolveConfig)", () => {
     const { publicOf, at } = await setup();
     const { publicDir } = await publicOf();
     expect(existsSync(path.join(publicDir, MARKER))).toBe(false);
-    expect(existsSync(path.join(at(".runtime/public"), MARKER))).toBe(true);
+    expect(existsSync(path.join(at(".runtime/client"), MARKER))).toBe(true);
   });
 
   it("使用者設定的 publicDir 是專案那一層;publicDir: false 就沒有專案層", async () => {
@@ -269,7 +268,7 @@ describe("dev:來源變動時同步合成目錄", () => {
       fullReload: () => {},
       removed: () => {},
     });
-    const served = servedPublicDir(ctx);
+    const served = ctx.publicRuntimeDir;
     const event = (evt: string, rel: string) =>
       watch.enqueue(evt, path.join(base.root, rel));
     const files = () => base.contents(served);
@@ -339,7 +338,7 @@ describe("dev:來源變動時同步合成目錄", () => {
       "add",
       path.join(base.root, "brands/client/public/x.tmp"),
     );
-    expect(existsSync(path.join(servedPublicDir(ctx), "x.tmp"))).toBe(false);
+    expect(existsSync(path.join(ctx.publicRuntimeDir, "x.tmp"))).toBe(false);
   });
 
   it("改品牌 config.jsonc 的 public 設定:合成目錄整個重建", async () => {
