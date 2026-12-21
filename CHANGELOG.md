@@ -9,6 +9,7 @@
 
 **Fixed**
 
+- When linking the runtime directory failed, the error was reported while other files were still being linked, so a temp file could stay behind and a late rename could land after the next rebuild had started. The rebuild now waits for every file before it reports the first error
 - The brand menus of `vite-brand switch` and `create` listed brands in the order the file system returned them, which on Linux (ext4) is not alphabetical and can differ between machines. Brands are now sorted by name
 - Switching brands in dev (`vite-brand switch`, or editing a brand's `extends`) briefly broke the page: the browser could log `ERR_CONNECTION_RESET` or "Failed to reload /.runtime/brand/...", and pages loaded at that moment could fail. The runtime directory was emptied and relinked from scratch while the old dev server was still serving, so even files both brands share went missing for a moment. It is now synced in place. Files whose source is unchanged are left alone (same inode, no file event). Changed files are replaced in one step with a rename, so they never disappear. Only files the new brand lacks are deleted
 - Deleting a brand file that has an `extends` fallback now switches the runtime file to the fallback in one step, instead of deleting it and linking again
