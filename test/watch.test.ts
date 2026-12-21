@@ -202,15 +202,16 @@ describe("shadowPlugin", () => {
       runtime("views/Home.vue"),
       runtime("views/Only.vue"),
     ]);
-    const server = {
-      watcher,
+    const client = {
       moduleGraph: {
         getModulesByFile: (f: string) =>
           loaded.has(f) ? new Set([mod]) : undefined,
+        invalidateAll: vi.fn(),
       },
       reloadModule: vi.fn(),
-      ws: { send: vi.fn() },
+      hot: { send: vi.fn() },
     };
+    const server = { watcher, environments: { client } };
     (plugin.configureServer as Function)(server);
     expect(watcher.add).toHaveBeenCalledWith(ctx.brandsDir);
 
@@ -221,7 +222,7 @@ describe("shadowPlugin", () => {
     );
     // brands 事件 → 連結維護後主動 reload 對應的 runtime 模組
     await vi.waitFor(() =>
-      expect(server.reloadModule).toHaveBeenCalledWith(mod),
+      expect(client.reloadModule).toHaveBeenCalledWith(mod),
     );
 
     // 沒有 extends 版本的檔案被刪掉,且頁面載入過它 → 整頁重新整理
@@ -233,8 +234,10 @@ describe("shadowPlugin", () => {
     await fs.rm(at("brands/client/views/Only.vue"));
     watcher.emit("all", "unlink", at("brands/client/views/Only.vue"));
     await vi.waitFor(() =>
-      expect(server.ws.send).toHaveBeenCalledWith({ type: "full-reload" }),
+      expect(client.hot.send).toHaveBeenCalledWith({ type: "full-reload" }),
     );
+    // 重載前先作廢模組快取,避免讀到換檔前的轉譯結果
+    expect(client.moduleGraph.invalidateAll).toHaveBeenCalled();
   });
 
   it("多個 dev server 共用 plugin(Nuxt 的 client + SSR):每個都收到更新,事件只處理一次;關閉的 server 由下一個接手", async () => {
@@ -252,16 +255,22 @@ describe("shadowPlugin", () => {
         add: vi.fn(),
         closed: false,
       });
-      return {
-        watcher,
+      const client = {
         moduleGraph: {
           getModulesByFile: (f: string) => {
             if (!mods.has(f)) mods.set(f, modOf(f));
             return new Set([mods.get(f)!]);
           },
+          invalidateAll: vi.fn(),
         },
         reloadModule: vi.fn(),
-        ws: { send: vi.fn() },
+        hot: { send: vi.fn() },
+      };
+      // reloadModule 放在外層方便斷言;plugin 只透過 environments 呼叫
+      return {
+        watcher,
+        environments: { client },
+        reloadModule: client.reloadModule,
       };
     };
     const reloadsOf = (s: ReturnType<typeof fakeServer>, rel: string) =>

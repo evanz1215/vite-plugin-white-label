@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import { existsSync, readdirSync, statSync, type BigIntStats } from "fs";
 import path from "path";
-import type { FSWatcher, Plugin, ViteDevServer } from "vite";
+import type { DevEnvironment, FSWatcher, Plugin, ViteDevServer } from "vite";
 import type { ResolvedBrandOptions, BrandConfig } from "../types";
 import {
   isBrandName,
@@ -433,6 +433,14 @@ export const shadowPlugin = (
     }
     return servers;
   };
+  /**
+   * 還開著的 server 的每一個環境:client、ssr,以及框架自己加的環境(Cloudflare 的
+   * workerd、RSC 的 rsc 等)。不用 server.reloadModule / server.ws 這組舊 API:
+   * reloadModule 只更新一個環境(有 client 模組就不管 ssr),瀏覽器開著頁面時
+   * SSR 會一直讀到舊內容;ws 也只通知得到瀏覽器
+   */
+  const environments = () =>
+    liveServers().flatMap(({ server }) => Object.values(server.environments));
   /** 一律讀最新設定:config.jsonc 可能在 dev 期間被改過 */
   const currentConfig = () => watch?.getConfig() ?? brandConfig;
 
@@ -471,20 +479,23 @@ export const shadowPlugin = (
       watcher.add(ctx.brandsDir);
       servers.push({ server, watcher });
 
-      const modulesOf = (s: ViteDevServer, runtimeFile: string) =>
-        s.moduleGraph.getModulesByFile(normalizePath(runtimeFile));
+      const modulesOf = (env: DevEnvironment, runtimeFile: string) =>
+        env.moduleGraph.getModulesByFile(normalizePath(runtimeFile));
+      // 先作廢模組快取再重載:runtime 檔剛被換掉時,Vite 自己的 watcher 事件可能還沒
+      // 到,快取裡還是舊檔案的轉譯結果,重載後會讀到舊內容
       const fullReload = () => {
-        for (const { server: s } of liveServers()) {
-          s.ws.send({ type: "full-reload" });
+        for (const env of environments()) {
+          env.moduleGraph.invalidateAll();
+          env.hot.send({ type: "full-reload" });
         }
       };
       // 每次都重建:Vite 重啟(例如切換品牌)會重跑 configResolved,ctx 與設定可能已變
       watch = createWatchHandler(ctx, brandConfig, {
         reload: async (runtimeFile) => {
           await Promise.all(
-            liveServers().flatMap(({ server: s }) =>
-              [...(modulesOf(s, runtimeFile) ?? [])].map((m) =>
-                s.reloadModule(m),
+            environments().flatMap((env) =>
+              [...(modulesOf(env, runtimeFile) ?? [])].map((m) =>
+                env.reloadModule(m),
               ),
             ),
           );
@@ -492,8 +503,8 @@ export const shadowPlugin = (
         fullReload,
         // 沒被任何頁面載入過的檔案,刪掉不影響畫面,不必重載
         removed: (runtimeFile) => {
-          const loaded = liveServers().some(
-            ({ server: s }) => modulesOf(s, runtimeFile)?.size,
+          const loaded = environments().some(
+            (env) => modulesOf(env, runtimeFile)?.size,
           );
           if (loaded) fullReload();
         },
