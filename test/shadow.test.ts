@@ -212,6 +212,70 @@ describe("重建時差異同步(同一個目錄換內容不閃斷)", () => {
   });
 });
 
+describe("同一個目錄同時被兩邊同步", () => {
+  it("暫存檔在 rename 之前被對方清掉:重做一次,不報錯也不留暫存檔", async () => {
+    const { ctx } = await setup();
+    // 模擬另一邊(同品牌的 dev server 或建置)清多餘檔案時刪掉我們的暫存檔:
+    // 每個檔案的第一次 rename 之前,暫存檔都先消失
+    const realRename = fs.rename;
+    const seen = new Set<string>();
+    let vanished = 0;
+    const rename = vi
+      .spyOn(fs, "rename")
+      .mockImplementation(async (from, to) => {
+        if (!seen.has(String(to))) {
+          seen.add(String(to));
+          vanished++;
+          await fs.unlink(from);
+        }
+        return realRename(from, to);
+      });
+    onTestFinished(() => rename.mockRestore());
+
+    await createShadow(ctx, { extends: "base" });
+
+    expect(vanished).toBe(2); // Logo.vue 與 Home.vue
+    const read = (rel: string) =>
+      fs.readFile(path.join(ctx.runtimeDir, rel), "utf8");
+    expect(await read("components/Logo.vue")).toBe("client-logo");
+    expect(await read("views/Home.vue")).toBe("base-home");
+    const files = await fs.readdir(ctx.runtimeDir, { recursive: true });
+    expect(files.map(String).filter((f) => f.includes(TMP_PREFIX))).toEqual([]);
+  });
+
+  it("暫存檔一直被刪:試幾次後放棄並報錯,不會無限重試", async () => {
+    const { ctx } = await setup();
+    const realRename = fs.rename;
+    const rename = vi
+      .spyOn(fs, "rename")
+      .mockImplementation(async (from, to) => {
+        await fs.unlink(from);
+        return realRename(from, to);
+      });
+    onTestFinished(() => rename.mockRestore());
+
+    await expect(createShadow(ctx, {})).rejects.toThrow(/ENOENT/);
+    // 只有一個檔案(Logo.vue):第一次加上 5 次重試
+    expect(rename).toHaveBeenCalledTimes(6);
+  });
+
+  it("來源檔案也不見了(品牌檔案剛被刪):不重試,照原本的錯誤處理", async () => {
+    const { root, ctx } = await setup();
+    const realRename = fs.rename;
+    const rename = vi
+      .spyOn(fs, "rename")
+      .mockImplementation(async (from, to) => {
+        await fs.unlink(from);
+        await fs.rm(path.join(root, "brands/client/components/Logo.vue"));
+        return realRename(from, to);
+      });
+    onTestFinished(() => rename.mockRestore());
+
+    await expect(createShadow(ctx, {})).rejects.toThrow(/ENOENT/);
+    expect(rename).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("runtimeDir 所有權防護", () => {
   it("拒絕清除不是本套件建立的 runtimeDir,原有內容不動", async () => {
     const { ctx } = await setup();
