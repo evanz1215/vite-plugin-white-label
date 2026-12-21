@@ -122,7 +122,27 @@ describe("cli actions", () => {
     const config = readBrandConfig(ctx.brandsDir, "client-full");
     expect(config.extends).toBeUndefined();
     expect(config.title).toBe("client-full");
+    // public 也會合併,所以 extends 品牌的 public 一起複製
+    expect(read("public/favicon.ico")).toBe("icon");
+  });
+
+  it('isolate 時,品牌 public 設成 "replace" 就不複製 extends 品牌的 public', async () => {
+    const { ctx } = await setup();
+    await fs.writeFile(
+      path.join(ctx.brandsDir, "client/config.jsonc"),
+      `{ "extends": "base", "public": "replace" }`,
+    );
+
+    await createBrand(ctx, "client-full", "client", true);
     expect(existsSync(path.join(ctx.brandsDir, "client-full", "public"))).toBe(
+      false,
+    );
+    expect(readBrandConfig(ctx.brandsDir, "client-full").public).toBe(
+      "replace",
+    );
+
+    await isolateBrand(ctx, "client");
+    expect(existsSync(path.join(ctx.brandsDir, "client", "public"))).toBe(
       false,
     );
   });
@@ -136,6 +156,7 @@ describe("cli actions", () => {
       readFileSync(path.join(ctx.brandsDir, "client", rel), "utf8");
     expect(read("components/Logo.vue")).toBe("client-logo"); // 自己的覆蓋檔不被蓋掉
     expect(read("views/Home.vue")).toBe("base-home"); // 補進來
+    expect(read("public/favicon.ico")).toBe("icon"); // public 也補進來
     expect(readBrandConfig(ctx.brandsDir, "client").extends).toBeUndefined();
 
     await expect(createBrand(ctx, "client", "base", false)).rejects.toThrow(
@@ -492,7 +513,7 @@ describe("cli run", () => {
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
   });
 
-  it("create <name> -f <from>:建立繼承品牌並提示 public", async () => {
+  it("create <name> -f <from>:建立繼承品牌(public 會繼承,不再提示)", async () => {
     const { ctx } = await setup();
 
     const out = await runCli([
@@ -507,7 +528,7 @@ describe("cli run", () => {
     ]);
 
     expect(out).toContain("Created brand client-b (source: base)");
-    expect(out).toContain("neither copied nor inherited");
+    expect(out).not.toContain("public");
     expect(readBrandConfig(ctx.brandsDir, "client-b").extends).toBe("base");
   });
 

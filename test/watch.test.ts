@@ -180,8 +180,10 @@ describe("shadowPlugin", () => {
     const onReady = vi.fn();
     const plugin = shadowPlugin(() => ctx, onReady, vi.fn());
 
-    // config:品牌沒有 public 目錄 → 不接管 publicDir
-    expect((plugin.config as Function)()).toBeUndefined();
+    // config:publicDir 一律指向 public 合成目錄(合併細節見 public.test.ts)
+    expect((plugin.config as Function)()).toEqual({
+      publicDir: path.join(ctx.publicRuntimeDir, "public"),
+    });
 
     await fs.rm(ctx.runtimeDir, { recursive: true, force: true });
     await (plugin.configResolved as Function)({ mode: "development" });

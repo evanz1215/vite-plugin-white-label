@@ -4,6 +4,8 @@
 
 **Added**
 
+- `public/` is merged file by file like the other brand files: the brand's `public`, then the `extends` brand's, then the project's own public directory. Shared files can stay in the project's `public/`, and a brand only adds the files it changes. Changes in any layer apply in dev without a restart
+- `public` (`"merge"`, `"brand"` or `"replace"`) and `publicExclude` (globs) choose which public files a brand gets. Set them in the plugin options for every brand and override them in a brand's `config.jsonc`. `publicRuntimeDir` sets where the merged directory lives (default `./.runtime/public`)
 - `vite-brand list`: lists the brands, what each extends and which one is active. `--json` prints them as JSON for scripts
 - `vite-brand check`: validates every brand and reports all problems at once. Errors (exit code 1): `config.jsonc` that does not parse, a non-string `title` or `extends`, `extends` pointing at a missing brand or at itself, an active brand that does not exist. Warnings: chained `extends`, both `config.jsonc` and `config.json`, directories whose names are not valid brand names
 - `vite-brand build --all` builds every brand; `--mode <mode>` passes Vite's mode to each build
@@ -25,6 +27,8 @@
 
 **Changed**
 
+- A brand with its own `public/` no longer hides the project's `public/`: files the brand lacks now come from the project (and from the `extends` brand). Set `"public": "replace"` in the brand's `config.jsonc`, or `public: "replace"` in the plugin options, to keep the old behaviour. Vite's `publicDir` now always points at `.runtime/public/public`; the `publicDir` in your vite config becomes the project layer
+- `vite-brand isolate` and `vite-brand create --isolate` also copy the `extends` brand's `public/`, unless the brand sets `"public": "replace"`. `vite-brand create` no longer warns that `public/` is not inherited
 - `vite-brand create` resolves the tsconfig (`extends` chains, package configs, `extends` arrays, `${configDir}`) itself instead of through TypeScript's API, so it works with any TypeScript version. `typescript` is no longer an optional peer dependency. The generated `tsconfig.brand-<name>.json` is unchanged: a test compares the resolved values with TypeScript's own for the same tsconfig files
 - Built with tsdown instead of tsup. The published files keep their names and exports
 - HMR filtering moved from `handleHotUpdate` to Vite's `hotUpdate` hook (Vite 6+), which also sees deletions. Vite's own handling of runtime-file deletions is suppressed, since the old server would otherwise ask the browser to refetch modules during a brand switch. When a brand file with no fallback is deleted and a loaded page uses it, the plugin triggers a full reload instead
