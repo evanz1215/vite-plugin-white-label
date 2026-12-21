@@ -69,6 +69,28 @@ describe("tailwindPlugin", () => {
     await cleanup();
   });
 
+  it("內容沒變就不重寫 preset(避免切換品牌時 Tailwind 多重載一輪)", async () => {
+    const { ctx, write, presetPath, cleanup } = await setup();
+    await write("brands/client/tailwind.config.ts", "export default { a: 1 };");
+    const plugin = tailwindPlugin(
+      () => ctx,
+      () => Promise.resolve(),
+    );
+
+    await (plugin.configResolved as Function)();
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(presetPath, old, old);
+    await (plugin.configResolved as Function)();
+    expect((await fs.stat(presetPath)).mtimeMs).toBe(old.getTime());
+
+    // 內容變了照樣寫
+    await write("brands/client/tailwind.config.ts", "export default { a: 2 };");
+    await (plugin.configResolved as Function)();
+    expect(readFileSync(presetPath, "utf8")).toBe("export default { a: 2 };");
+
+    await cleanup();
+  });
+
   it("tailwind: false 時完全不動作", async () => {
     const { ctx, root, cleanup } = await setup(false);
     const plugin = tailwindPlugin(
