@@ -16,7 +16,13 @@ import { tempDir } from "./helpers";
 const SERVER_ENVS = ["ssr", "edge"] as const;
 
 const setup = async () => {
-  const root = await tempDir("vpt-env-");
+  // 專案路徑經過連結:macOS 的暫存目錄 /var 本來就是 /private/var 的連結,這裡在每個
+  // 平台都刻意做一層(Windows 用 junction,不需要系統管理員權限)。Vite 的模組圖用
+  // 真實路徑,plugin 若拿 root 底下的路徑去查就找不到模組,熱更新會靜靜失效
+  const real = await tempDir("vpt-env-");
+  const root = `${real}-link`;
+  await fs.symlink(real, root, "junction");
+  onTestFinished(() => fs.rm(root, { force: true, recursive: false }));
   const write = async (rel: string, content: string) => {
     await fs.mkdir(path.dirname(path.join(root, rel)), { recursive: true });
     await fs.writeFile(path.join(root, rel), content);

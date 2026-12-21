@@ -1,5 +1,11 @@
 import fs from "fs/promises";
-import { existsSync, readdirSync, statSync, type BigIntStats } from "fs";
+import {
+  existsSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  type BigIntStats,
+} from "fs";
 import path from "path";
 import type { DevEnvironment, FSWatcher, Plugin, ViteDevServer } from "vite";
 import type { ResolvedBrandOptions, BrandConfig } from "../types";
@@ -479,8 +485,28 @@ export const shadowPlugin = (
       watcher.add(ctx.brandsDir);
       servers.push({ server, watcher });
 
-      const modulesOf = (env: DevEnvironment, runtimeFile: string) =>
-        env.moduleGraph.getModulesByFile(normalizePath(runtimeFile));
+      // Vite 的模組圖用真實路徑:專案路徑經過連結時(例如 macOS 的 /var 其實是
+      // /private/var),runtime 檔的路徑要先換成真實路徑才查得到。檔案可能已被刪掉,
+      // 所以只解析它所在的目錄
+      const modulesOf = (env: DevEnvironment, runtimeFile: string) => {
+        const found = new Set(
+          env.moduleGraph.getModulesByFile(normalizePath(runtimeFile)),
+        );
+        try {
+          const real = path.join(
+            realpathSync.native(path.dirname(runtimeFile)),
+            path.basename(runtimeFile),
+          );
+          for (const m of env.moduleGraph.getModulesByFile(
+            normalizePath(real),
+          ) ?? []) {
+            found.add(m);
+          }
+        } catch {
+          // 目錄也不在了:沒有模組可以更新
+        }
+        return found;
+      };
       // 先作廢模組快取再重載:runtime 檔剛被換掉時,Vite 自己的 watcher 事件可能還沒
       // 到,快取裡還是舊檔案的轉譯結果,重載後會讀到舊內容
       const fullReload = () => {
