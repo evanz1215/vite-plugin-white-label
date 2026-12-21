@@ -55,7 +55,7 @@ Add `"vite-plugin-white-label/client"` to that tsconfig's `compilerOptions.types
 
 Point `paths` at the base brand's directory, never at `.runtime/`: the runtime directory does not exist in a fresh checkout or CI. Keep the project's existing `paths` entries; the brand entry is added beside them.
 
-Every brand that overrides files needs its own `tsconfig.brand-<name>.json` listed in the root `tsconfig.json` `references`. `brand create` generates both when `typescript` is installed. For a brand that existed before this step, write it by hand:
+Every brand that overrides files needs its own `tsconfig.brand-<name>.json` listed in the root `tsconfig.json` `references`. `brand create` generates both. For a brand that existed before this step, write it by hand:
 
 ```jsonc
 {
