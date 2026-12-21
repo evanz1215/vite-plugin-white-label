@@ -138,6 +138,26 @@ pnpm brand switch client-a   # 直接切り替え
 
 env ファイル(デフォルト `.env.development`)の `VITE_BRAND` を書き換えます。他の変数はそのまま保持されます。`.env.development.local` が既に `VITE_BRAND` を定義している場合は、そちらを書き換えます——Vite はこのファイルを優先するため、`.env.development` に書いても反映されません。`--env-file` を明示した場合は常にその指定が優先されます。
 
+### `dev` — 複数ブランドを同時に起動
+
+```bash
+pnpm brand dev client-a client-b   # ブランドごとに dev server を 1 つ
+pnpm brand dev --all               # すべてのブランド
+pnpm brand dev --all --port 4000   # ポートは 4000、4001…
+```
+
+ブランドごとに dev server を 1 つずつ、すべて同時に起動します。ブラウザのタブを並べてブランドを見比べられます。ブランドは env ファイルから読まず、env ファイルも変更しません。各 server にはブランドが直接渡されるため、`vite-brand switch` の影響を受けません。
+
+- **ポート。** 最初のブランドが `--port`(デフォルト `5173`)を使い、以降のブランドは 1 ずつ増えます。これは Vite 設定の `server.port` の代わりになります。ポートが使用中の場合、Vite が次の空きポートを使います。すべての server が起動すると、それぞれの URL を一覧表示します。
+- **出力。** すべての行の先頭に `[client-a]` のようにブランド名が付きます。
+- **停止。** Ctrl+C ですべて停止します。いずれかの server が自分で終了した場合(設定エラーなど)、他の server も停止し、どのブランドかを示すエラーで終了します。
+- **ホットアップデート**は通常どおり動作します。複数のブランドが継承しているファイルを変更すると、それぞれのブランドが更新されます。
+- **依存関係のキャッシュ。** 2 つ以上のブランドを起動する場合、各 server は Vite が事前バンドルした依存関係を専用のディレクトリ `<cacheDir>/<brand>`(デフォルトは `node_modules/.vite/<brand>`)に置きます。同じディレクトリを共有すると、起動時に server 同士が互いのファイルを置き換えてしまいます。各ブランドの初回起動時に一度だけ事前バンドルが行われます。
+- 各 server は独立したプロセスで、それぞれメモリを使います。
+- Tailwind v3 用の `tailwind` オプションを使っている場合は、ブランドを 1 つずつ起動してください(`vite-brand dev client-a`)。preset ファイルが全ブランド共通のため、複数を同時に起動するとエラーで停止します。
+
+ブランドが 1 つだけの場合、`vite-brand dev client-a` はそのブランドで `vite` を実行するのと同じで、env ファイルには触れません。
+
 ### `create` — 新しいブランドの作成
 
 ```bash
@@ -239,16 +259,18 @@ pnpm brand migrate
 
 ### 共通オプション
 
-| オプション        | デフォルト         | 説明                                  |
-| ----------------- | ------------------ | ------------------------------------- |
-| `--dir`           | `./brands`         | brands ディレクトリ                   |
-| `--env-file`      | `.env.development` | ブランド環境変数ファイル              |
-| `--env-key`       | `VITE_BRAND`       | ブランド環境変数名                    |
-| `--out-dir`, `-o` | `dist`             | `build` の出力先ルート                |
-| `--config`, `-c`  | 自動検出           | `build` で使用する vite config のパス |
-| `--all`, `-a`     |                    | すべてのブランドを `build`            |
-| `--mode`, `-m`    | `production`       | `build` で使う Vite の mode           |
-| `--json`          |                    | `list` を JSON で出力                 |
+| オプション        | デフォルト         | 説明                                                                |
+| ----------------- | ------------------ | ------------------------------------------------------------------- |
+| `--dir`           | `./brands`         | brands ディレクトリ                                                 |
+| `--env-file`      | `.env.development` | ブランド環境変数ファイル                                            |
+| `--env-key`       | `VITE_BRAND`       | ブランド環境変数名                                                  |
+| `--out-dir`, `-o` | `dist`             | `build` の出力先ルート                                              |
+| `--config`, `-c`  | 自動検出           | `dev` と `build` で使用する vite config のパス                      |
+| `--all`, `-a`     |                    | `dev` / `build` をすべてのブランドで実行                            |
+| `--mode`, `-m`    | Vite のデフォルト  | `dev`(`development`)と `build`(`production`)で使用する Vite の mode |
+| `--port`, `-p`    | `5173`             | `dev`:最初のブランドのポート。以降のブランドは 1 ずつ増える         |
+| `--concurrency`   | `1`                | `build`:同時にビルドするブランド数。数値または `auto`               |
+| `--json`          |                    | `list` を JSON で出力                                               |
 
 ## オプション(`whiteLabel()` の引数)
 

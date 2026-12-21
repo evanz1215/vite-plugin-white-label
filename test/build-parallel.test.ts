@@ -260,7 +260,7 @@ describe("vite-brand build --concurrency", { timeout: 120_000 }, () => {
     const parallel = await cli("--all", "--concurrency", "2");
     expect(parallel.error).toMatch(/^Build failed for: /);
     expect(parallel.printed).toContain(
-      "cannot be used when brands build at the same time",
+      "cannot be used when several brands run at the same time",
     );
     expect(parallel.printed).toContain("--concurrency 1");
 

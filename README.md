@@ -138,6 +138,26 @@ pnpm brand switch client-a   # switch directly
 
 Rewrites `VITE_BRAND` in the env file (default `.env.development`); other variables are left untouched. If `.env.development.local` already defines `VITE_BRAND`, that file is rewritten instead — Vite gives it precedence, so writing `.env.development` would have no effect. Passing `--env-file` always wins.
 
+### `dev` — several brands side by side
+
+```bash
+pnpm brand dev client-a client-b   # one dev server per brand
+pnpm brand dev --all               # every brand
+pnpm brand dev --all --port 4000   # ports 4000, 4001, ...
+```
+
+Starts one dev server per brand, all at the same time, so you can compare brands in browser tabs next to each other. The env file is not read for the brand and not changed: each server is given its brand directly, and `vite-brand switch` does not affect them.
+
+- **Ports.** The first brand gets `--port` (default `5173`), each next brand the next port. This takes the place of `server.port` in your Vite config. When a port is in use, Vite moves on to the next free one. The addresses are listed once every server is up.
+- **Output.** Every line is prefixed with its brand, for example `[client-a]`.
+- **Stopping.** Ctrl+C stops all of them. When one server stops on its own, for example on a config error, the others are stopped too and the command exits with an error that names it.
+- **Hot updates** work as usual. A change to a file that several brands inherit updates each of them.
+- **Dependency cache.** With more than one brand, each server keeps Vite's pre-bundled dependencies in its own directory, `<cacheDir>/<brand>` (by default `node_modules/.vite/<brand>`). Servers that share one directory replace each other's files while starting. The first start of a brand pre-bundles its dependencies once.
+- Each server is a separate process with its own memory.
+- With the Tailwind v3 `tailwind` option, start one brand at a time (`vite-brand dev client-a`): the preset file is shared by every brand, so starting several stops with an error.
+
+For a single brand, `vite-brand dev client-a` behaves like `vite` with that brand, without touching the env file.
+
 ### `create` — create a new brand
 
 ```bash
@@ -239,16 +259,18 @@ Rewrites paths that point into the old single runtime directory to the `@brand` 
 
 ### Common options
 
-| Option            | Default            | Description                         |
-| ----------------- | ------------------ | ----------------------------------- |
-| `--dir`           | `./brands`         | brands directory                    |
-| `--env-file`      | `.env.development` | brand env file                      |
-| `--env-key`       | `VITE_BRAND`       | env variable name holding the brand |
-| `--out-dir`, `-o` | `dist`             | output root for `build`             |
-| `--config`, `-c`  | auto-detected      | vite config path used by `build`    |
-| `--all`, `-a`     |                    | `build` every brand                 |
-| `--mode`, `-m`    | `production`       | Vite mode used by `build`           |
-| `--json`          |                    | `list` prints JSON                  |
+| Option            | Default            | Description                                                        |
+| ----------------- | ------------------ | ------------------------------------------------------------------ |
+| `--dir`           | `./brands`         | brands directory                                                   |
+| `--env-file`      | `.env.development` | brand env file                                                     |
+| `--env-key`       | `VITE_BRAND`       | env variable name holding the brand                                |
+| `--out-dir`, `-o` | `dist`             | output root for `build`                                            |
+| `--config`, `-c`  | auto-detected      | vite config path used by `dev` and `build`                         |
+| `--all`, `-a`     |                    | `dev` / `build` every brand                                        |
+| `--mode`, `-m`    | Vite's default     | Vite mode used by `dev` (`development`) and `build` (`production`) |
+| `--port`, `-p`    | `5173`             | `dev`: port of the first brand; each next brand gets the next one  |
+| `--concurrency`   | `1`                | `build`: brands built at the same time, a number or `auto`         |
+| `--json`          |                    | `list` prints JSON                                                 |
 
 ## Options (`whiteLabel()` argument)
 

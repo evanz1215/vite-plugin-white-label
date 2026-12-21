@@ -88,7 +88,7 @@ const buildInChild = (
  * 「這個套件看得到的」vite 的位置。import.meta.resolve 給的是 ESM 進入點;
  * 不支援它的執行環境(Vitest 搭配 Vite 6 的 module runner)改用 require.resolve
  */
-const resolveVite = () => {
+export const resolveVite = () => {
   try {
     return import.meta.resolve("vite");
   } catch {

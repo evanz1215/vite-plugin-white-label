@@ -1,6 +1,7 @@
+import { existsSync } from "fs";
 import path from "path";
 import { loadEnv, type ConfigEnv, type Plugin, type UserConfig } from "vite";
-import { DEFAULT_ENV_KEY, resolveOptions } from "./options";
+import { DEFAULT_ENV_KEY, PARALLEL_ENV, resolveOptions } from "./options";
 import { aliasPlugin } from "./plugins/alias";
 import { shadowPlugin } from "./plugins/shadow";
 import { tailwindPlugin } from "./plugins/tailwind";
@@ -35,6 +36,21 @@ const resolveContext = (
       : loadEnv(mode, path.resolve(root, envDir ?? "."), envKey);
 
   return resolveOptions(options, env, root, config.publicDir);
+};
+
+/**
+ * Vite 會用的 cacheDir(與 resolveConfig 的規則一致):使用者設的;沒設的話是最近一個
+ * package.json 旁的 node_modules/.vite;連 package.json 都沒有就是 <root>/.vite
+ */
+const baseCacheDir = (config: UserConfig) => {
+  const root = path.resolve(config.root ?? ".");
+  if (config.cacheDir) return path.resolve(root, config.cacheDir);
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, "package.json"))) {
+      return path.join(dir, "node_modules/.vite");
+    }
+    if (dir === path.dirname(dir)) return path.join(root, ".vite");
+  }
 };
 
 /**
@@ -81,7 +97,7 @@ export const whiteLabel = (options: BrandOptions = {}): Plugin[] => {
       // 排在最前面:其餘 plugin 的 hook 都在它之後才執行
       name: "vite-plugin-white-label:context",
       enforce: "pre",
-      config(config, { mode }) {
+      config(config, { mode, command }) {
         ctx = resolveContext(options, config, mode);
         shadowReady = new Promise<void>((res, rej) => {
           onShadowReady = res;
@@ -90,10 +106,18 @@ export const whiteLabel = (options: BrandOptions = {}): Plugin[] => {
         // tailwind 關閉時沒有人 await,吸收掉以免變成 unhandled rejection
         shadowReady.catch(() => {});
 
-        // defineDev: false 時整個 define 都不放,讓使用者自己的 define.DEV 留著
-        return options.defineDev === false
-          ? undefined
-          : { define: { DEV: mode === "development" } };
+        return {
+          // defineDev: false 時整個 define 都不放,讓使用者自己的 define.DEV 留著
+          ...(options.defineDev === false
+            ? {}
+            : { define: { DEV: mode === "development" } }),
+          // vite-brand dev 同時開幾個品牌的 dev server:相依套件預先打包的快取
+          // (cacheDir/deps)是整個目錄換掉的,幾個 server 共用會互相蓋掉
+          // (Windows 上直接 EPERM)。每個品牌用自己的子目錄
+          ...(command === "serve" && process.env[PARALLEL_ENV]
+            ? { cacheDir: path.join(baseCacheDir(config), ctx.brand) }
+            : {}),
+        };
       },
     },
     aliasPlugin(getCtx),
