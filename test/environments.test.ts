@@ -8,6 +8,7 @@
  */
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import fs from "fs/promises";
+import { realpathSync } from "fs";
 import path from "path";
 import { createServer, createServerModuleRunner } from "vite";
 import { whiteLabel } from "../src";
@@ -19,7 +20,9 @@ const setup = async () => {
   // 專案路徑經過連結:macOS 的暫存目錄 /var 本來就是 /private/var 的連結,這裡在每個
   // 平台都刻意做一層(Windows 用 junction,不需要系統管理員權限)。Vite 的模組圖用
   // 真實路徑,plugin 若拿 root 底下的路徑去查就找不到模組,熱更新會靜靜失效
-  const real = await tempDir("vpt-env-");
+  // 真實路徑:Windows runner 的暫存目錄是 8.3 短檔名(RUNNER~1),Vite 比對 fs.allow
+  // 時用的是展開後的路徑
+  const real = realpathSync.native(await tempDir("vpt-env-"));
   const root = `${real}-link`;
   await fs.symlink(real, root, "junction");
   onTestFinished(() => fs.rm(root, { force: true, recursive: false }));
