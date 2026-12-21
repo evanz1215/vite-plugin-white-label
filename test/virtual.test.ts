@@ -30,7 +30,8 @@ const makeProject = async () => {
   await write("brands/solo/config.jsonc", `{ "theme": "dark" }`);
   await write(
     "main.js",
-    `import brand from "virtual:white-label";\nconsole.log(brand.name, brand.config.supportPhone);\n`,
+    // 整個物件都用到:Rollup(Vite 6/7)會把沒讀到的屬性 tree-shake 掉
+    `import brand from "virtual:white-label";\nconsole.log(JSON.stringify(brand));\n`,
   );
   return root;
 };
