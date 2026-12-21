@@ -3,7 +3,7 @@ import fs from "fs/promises";
 import os from "os";
 import path from "path";
 import { existsSync } from "fs";
-import { createShadow, MARKER } from "../src/plugins/shadow";
+import { createShadow, MARKER, TMP_PREFIX } from "../src/plugins/shadow";
 import { readBrandConfig, resolveOptions } from "../src/options";
 
 const setup = async () => {
@@ -107,6 +107,91 @@ describe("createShadow", () => {
       "components",
       "components/Logo.vue",
     ]);
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("重建時差異同步(切換品牌不閃斷)", () => {
+  const ino = async (p: string) => (await fs.stat(p, { bigint: true })).ino;
+
+  /** base 有兩個共用檔,a / b 兩個品牌各自覆蓋 Logo,a 另有自己獨有的 Promo */
+  const setupSwitch = async () => {
+    const { root, ctx } = await setup();
+    const write = async (rel: string, content: string) => {
+      const p = path.join(root, rel);
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      await fs.writeFile(p, content);
+    };
+    await write("brands/a/components/Logo.vue", "a-logo");
+    await write("brands/a/extra/Promo.vue", "a-promo");
+    await write("brands/b/components/Logo.vue", "b-logo");
+    const as = (brand: string) => ({ ...ctx, brand });
+    const rt = (rel: string) => path.join(ctx.runtimeDir, rel);
+    return { root, ctx, as, rt };
+  };
+
+  it("兩個品牌共用的檔案:inode 不變(不產生任何事件),其餘換成新品牌的", async () => {
+    const { root, as, rt } = await setupSwitch();
+    await createShadow(as("a"), { extends: "base" });
+    const sharedBefore = await ino(rt("views/Home.vue"));
+    const markerBefore = (await fs.stat(rt(MARKER))).mtimeMs;
+
+    await createShadow(as("b"), { extends: "base" });
+
+    expect(await ino(rt("views/Home.vue"))).toBe(sharedBefore);
+    expect((await fs.stat(rt(MARKER))).mtimeMs).toBe(markerBefore);
+    expect(await fs.readFile(rt("components/Logo.vue"), "utf8")).toBe("b-logo");
+    // 舊品牌獨有的檔案與空掉的目錄都清掉
+    expect(existsSync(rt("extra"))).toBe(false);
+    // 沒有殘留暫存檔
+    const files = await fs.readdir(rt("."), { recursive: true });
+    expect(files.map(String).filter((f) => f.includes(TMP_PREFIX))).toEqual([]);
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("切換過程中,兩個品牌都有的路徑一刻都不會消失", async () => {
+    const { root, as, rt } = await setupSwitch();
+    await createShadow(as("a"), { extends: "base" });
+
+    // 原本的做法(先清空再連結)在這裡一定抓得到空窗
+    const watched = ["views/Home.vue", "components/Logo.vue"].map(rt);
+    const missing = new Set<string>();
+    let polling = true;
+    const poll = (async () => {
+      while (polling) {
+        for (const f of watched) if (!existsSync(f)) missing.add(f);
+        await new Promise((r) => setImmediate(r));
+      }
+    })();
+
+    for (let i = 0; i < 10; i++) {
+      await createShadow(as(i % 2 ? "a" : "b"), { extends: "base" });
+    }
+    polling = false;
+    await poll;
+
+    expect([...missing]).toEqual([]);
+
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("檔案與同名目錄互換、上次中斷留下的暫存檔,都會被收拾乾淨", async () => {
+    const { root, ctx, as, rt } = await setupSwitch();
+    await createShadow(as("a"), { extends: "base" });
+    // a 的 extra 是目錄;b 把 extra 做成檔案
+    await fs.writeFile(path.join(root, "brands/b/extra"), "b-extra-file");
+    await fs.writeFile(rt(`components/${TMP_PREFIX}1-0-Logo.vue`), "stale");
+
+    await createShadow(as("b"), { extends: "base" });
+    expect(await fs.readFile(rt("extra"), "utf8")).toBe("b-extra-file");
+    expect(existsSync(rt(`components/${TMP_PREFIX}1-0-Logo.vue`))).toBe(false);
+
+    // 再換回來:檔案變回目錄
+    await createShadow(as("a"), { extends: "base" });
+    expect(await fs.readFile(rt("extra/Promo.vue"), "utf8")).toBe("a-promo");
+    void ctx;
 
     await fs.rm(root, { recursive: true, force: true });
   });

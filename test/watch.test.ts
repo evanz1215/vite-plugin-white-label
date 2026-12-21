@@ -10,6 +10,7 @@ import {
   createWatchHandler,
   MARKER,
   shadowPlugin,
+  TMP_PREFIX,
 } from "../src/plugins/shadow";
 import { resolveOptions } from "../src/options";
 
@@ -206,7 +207,7 @@ describe("shadowPlugin", () => {
     void root;
   });
 
-  it("handleHotUpdate:brands / runtime 事件一律抑制(HMR 由 watcher 觸發),其餘不介入", async () => {
+  it("hotUpdate:抑制 brands/runtime 的內容變更、runtime 刪除與暫存檔,放行 runtime 新增與無關檔案", async () => {
     const { ctx, at, cleanup } = await setup();
     const plugin = shadowPlugin(
       () => ctx,
@@ -214,20 +215,25 @@ describe("shadowPlugin", () => {
       vi.fn(),
     );
     await (plugin.configResolved as Function)({}); // 載入 brandConfig(extends: base)
-    const hot = plugin.handleHotUpdate as Function;
+    expect(plugin.handleHotUpdate).toBeUndefined(); // 只收得到 update,攔不到刪除
+    const hot = (type: string, file: string) =>
+      (plugin.hotUpdate as Function)({ type, file, modules: [{ id: "x" }] });
 
-    const modules = [{ id: "x" }];
-    const runtimeHome =
-      ctx.runtimeDir.replaceAll("\\", "/") + "/views/Home.vue";
+    const rt = (rel: string) =>
+      ctx.runtimeDir.replaceAll("\\", "/") + "/" + rel;
+    const brandHome = at("brands/client/views/Home.vue");
 
-    expect(hot({ file: at("brands/client/views/Home.vue"), modules })).toEqual(
-      [],
-    );
-    expect(hot({ file: at("brands/base/views/Home.vue"), modules })).toEqual(
-      [],
-    );
-    expect(hot({ file: runtimeHome, modules })).toEqual([]);
-    expect(hot({ file: "/other/src/App.vue", modules })).toBeUndefined();
+    expect(hot("update", brandHome)).toEqual([]);
+    expect(hot("update", at("brands/base/views/Home.vue"))).toEqual([]);
+    expect(hot("update", rt("views/Home.vue"))).toEqual([]);
+    // 切換品牌時舊 server 收到的刪除:放行就會叫瀏覽器向正在關閉的 server 重抓
+    expect(hot("delete", rt("views/Home.vue"))).toEqual([]);
+    expect(hot("create", rt(`views/${TMP_PREFIX}1-0-Home.vue`))).toEqual([]);
+    // Vite 靠 runtime 的 create 重試先前 import 失敗的模組
+    expect(hot("create", rt("views/New.vue"))).toBeUndefined();
+    // brands/ 的新增、刪除不在模組圖裡,維持 Vite 預設
+    expect(hot("delete", brandHome)).toBeUndefined();
+    expect(hot("update", "/other/src/App.vue")).toBeUndefined();
 
     await cleanup();
   });
@@ -236,9 +242,11 @@ describe("shadowPlugin", () => {
 describe("createWatchHandler", () => {
   const deps = () => {
     const reloaded: string[] = [];
+    const removed: string[] = [];
     let fullReloads = 0;
     return {
       reloaded,
+      removed,
       counts: () => fullReloads,
       deps: {
         reload: (f: string) => {
@@ -246,6 +254,9 @@ describe("createWatchHandler", () => {
         },
         fullReload: () => {
           fullReloads += 1;
+        },
+        removed: (f: string) => {
+          removed.push(f);
         },
       },
     };
@@ -281,6 +292,33 @@ describe("createWatchHandler", () => {
     await watch.enqueue("change", at("brands/client/config.jsonc"));
 
     expect(watch.getConfig().title).toBe("New");
+
+    await cleanup();
+  });
+
+  it("刪除品牌檔:有 extends 版本就 reload 換過去的檔案,沒有才回報 removed", async () => {
+    const { ctx, write, at, readRuntime, cleanup } = await setup();
+    await write("brands/client/views/Home.vue", "client-home");
+    await write("brands/client/views/Only.vue", "client-only");
+    await createShadow(ctx, { extends: "base" });
+
+    const d = deps();
+    const watch = createWatchHandler(ctx, { extends: "base" }, d.deps);
+    const home = path.join(ctx.runtimeDir, "views/Home.vue");
+    const only = path.join(ctx.runtimeDir, "views/Only.vue");
+    const homeIno = (await fs.stat(home, { bigint: true })).ino;
+
+    await fs.rm(at("brands/client/views/Home.vue"));
+    await watch.enqueue("unlink", at("brands/client/views/Home.vue"));
+    expect(await readRuntime("views/Home.vue")).toBe("base-home");
+    expect((await fs.stat(home, { bigint: true })).ino).not.toBe(homeIno);
+    expect(d.reloaded).toEqual([home]);
+
+    await fs.rm(at("brands/client/views/Only.vue"));
+    await watch.enqueue("unlink", at("brands/client/views/Only.vue"));
+    expect(existsSync(only)).toBe(false);
+    expect(d.removed).toEqual([only]);
+    expect(d.reloaded).toEqual([home]);
 
     await cleanup();
   });
