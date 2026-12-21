@@ -169,7 +169,7 @@ pnpm brand create client-b -f base -t "Client B"  # config.jsonc のページタ
 
 ルートの `tsconfig.json` が `references` 構成であれば自動的に追加されます(`tsc -b` / `vue-tsc -b` で各ブランドを順にチェック)。コメントを含む場合は書き換えず、CLI が手動で追加するよう案内します。tsconfig がない、`paths` が `runtimeDir` を指している、またはファイルが既に存在する場合は何も生成しません。
 
-tsconfig は TypeScript 自身の API で読み込むため、`extends` 経由で継承された `paths`(共有の `tsconfig.base.json` やパッケージが提供する設定)も検出されます。これにはプロジェクトに `typescript` がインストールされている必要があります——オプションの peer dependency であり、未インストールの場合はこの処理をスキップします。
+tsconfig は TypeScript と同じ規則で解決するため、`extends` 経由で継承された `paths` も検出されます:共有の `tsconfig.base.json`、パッケージが提供する設定、`extends` の配列、`${configDir}` に対応しています。`typescript` のインストールは不要で、TypeScript 7 を含むどのバージョンでも動作します。tsconfig が読めない、または構文エラーの場合はこの処理をスキップします。
 
 ### `isolate` — 継承ブランドの独立化
 

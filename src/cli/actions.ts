@@ -14,6 +14,7 @@ import {
   readBrandConfig,
 } from "../options";
 import type { BrandConfig } from "../types";
+import { readTsconfigPaths } from "./tsconfig";
 
 export interface CliContext {
   /** brands 目錄(絕對路徑) */
@@ -260,7 +261,7 @@ const tsconfigPath = (from: string, to: string) => {
  * extends 同義(品牌有就用品牌的,沒有才退回來源),每個品牌一份 tsconfig 即可各自檢查。
  *
  * 只在需要時產生,以下情況回傳 undefined 且不寫任何檔案:
- * - 專案沒有 tsconfig(JS 專案)或沒有安裝 typescript
+ * - 專案沒有 tsconfig(JS 專案),或 tsconfig 讀不到、語法錯誤
  * - paths 沒有任何項目指向品牌目錄(例如指向 runtimeDir 的專案)
  * - tsconfig.brand-<name>.json 已存在
  *
@@ -279,27 +280,13 @@ export const writeBrandTsconfig = async (
   if (!base || existsSync(path.join(cwd, file))) return;
 
   // paths 可能定義在 extends 鏈上的任何一個檔案(monorepo 共用的 tsconfig.base.json、
-  // 套件提供的設定),只有 TypeScript 自己合併後的結果才可靠。typescript 是選用的
-  // peer dependency:專案沒裝就無從做型別檢查,也就不需要這個檔案
-  const ts = await import("typescript").then(
-    (m) => m.default,
-    () => undefined,
-  );
-  const options = ts?.getParsedCommandLineOfConfigFile(
-    path.join(cwd, base),
-    {},
-    {
-      ...ts.sys,
-      readDirectory: () => [], // 只需要 compilerOptions,不必掃 include 的檔案
-      onUnRecoverableConfigFileDiagnostic: () => {},
-    },
-  )?.options;
+  // 套件提供的設定),要照 TypeScript 的規則合併後才可靠。自己解析而不呼叫 TS 的 API:
+  // TypeScript 7 起 typescript 套件不再提供 JS API
+  const options = readTsconfigPaths(path.join(cwd, base));
   if (!options?.paths) return;
 
-  // paths 的基準目錄:有 baseUrl 用 baseUrl,否則是「定義 paths 的那個設定檔」所在
-  // 目錄 —— TypeScript 記在 pathsBasePath,執行期存在但不在公開型別裡
-  const { pathsBasePath } = options as { pathsBasePath?: string };
-  const pathsRoot = options.baseUrl ?? pathsBasePath ?? cwd;
+  // paths 的基準目錄:有 baseUrl 用 baseUrl,否則是「定義 paths 的那個設定檔」所在目錄
+  const pathsRoot = options.baseUrl ?? options.pathsBasePath ?? cwd;
   // 產生的檔案放在 cwd:baseUrl 會被繼承下來,沒有 baseUrl 時基準就變成 cwd
   const outRoot = options.baseUrl ?? cwd;
 

@@ -169,7 +169,7 @@ pnpm brand create client-b -f base -t "Client B"  # 設定 config.jsonc 的頁�
 
 根 `tsconfig.json` 是 `references` 結構時會自動加入(`tsc -b` / `vue-tsc -b` 即逐一檢查每個品牌);若它帶有註解則不會改寫,CLI 會提示你手動加入。專案沒有 tsconfig、`paths` 指向 `runtimeDir`、或檔案已存在時,不產生任何東西。
 
-tsconfig 是透過 TypeScript 自己的 API 讀取,所以經由 `extends` 繼承來的 `paths`(共用的 `tsconfig.base.json`、套件提供的設定)一樣偵測得到。這需要專案裝有 `typescript`——它是選用的 peer dependency,沒裝就略過這個步驟。
+tsconfig 依照 TypeScript 的規則解析,所以經由 `extends` 繼承來的 `paths` 一樣偵測得到:共用的 `tsconfig.base.json`、套件提供的設定、`extends` 陣列、`${configDir}` 都支援。不需要安裝 `typescript`,任何 TypeScript 版本(包含 TypeScript 7)都能用。tsconfig 讀不到或語法錯誤時略過這個步驟。
 
 ### `isolate` — 繼承品牌獨立化
 

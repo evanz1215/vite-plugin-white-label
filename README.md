@@ -169,7 +169,7 @@ Inheritance is only one level deep, so when the source brand has an `extends` of
 
 If the root `tsconfig.json` uses `references`, the new file is added to it automatically (so `tsc -b` / `vue-tsc -b` checks every brand); a root tsconfig containing comments is left untouched and the CLI tells you to add it yourself. Nothing is generated when the project has no tsconfig, when `paths` point at `runtimeDir`, or when the file already exists.
 
-The tsconfig is read through TypeScript's own API, so `paths` inherited through `extends` (a shared `tsconfig.base.json`, a config shipped by a package) are detected too. This needs `typescript` installed in the project — it is an optional peer dependency, and without it the step is skipped.
+The tsconfig is resolved the way TypeScript resolves it, so `paths` inherited through `extends` are detected too: a shared `tsconfig.base.json`, a config shipped by a package, an `extends` array, and `${configDir}`. It does not need `typescript` installed, and works with every TypeScript version, TypeScript 7 included. If the tsconfig cannot be read or does not parse, the step is skipped.
 
 ### `isolate` — detach an inherited brand
 

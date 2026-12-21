@@ -29,6 +29,11 @@ updates:
       npm-major:
         update-types:
           - major
+    ignore:
+      # TypeScript 7(Go 原生版)的生態還在跟上:tsdown 要求 7.1 以上、vue-tsc 等
+      # 工具的支援也要確認。準備好時移除這段,手動升級
+      - dependency-name: typescript
+        versions: [">=7"]
     commit-message:
       prefix: chore
       include: scope
