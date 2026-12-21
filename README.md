@@ -187,9 +187,17 @@ pnpm brand build base client-a     # space-separated
 pnpm brand build base,client-a     # comma-separated also works
 pnpm brand build --all             # every brand
 pnpm brand build --all --mode staging  # Vite's mode: reads .env.staging
+pnpm brand build --all --concurrency auto  # several brands at the same time
 ```
 
-Each brand outputs a complete site to `dist/<brand>/`, ready to deploy as-is as each client's site root. Brands are built one after another.
+Each brand outputs a complete site to `dist/<brand>/`, ready to deploy as-is as each client's site root. Brands are built one after another by default.
+
+`--concurrency <n>` builds up to `n` brands at the same time, each in its own process; `auto` uses the number of brands or CPU cores, whichever is smaller. The result is the same as building them one by one:
+
+- Each brand's output is printed as one block when that brand finishes, so the blocks never mix.
+- When a brand fails, the brands already running finish, no further brand starts, and the command exits with an error that names the failed brands.
+- Every process loads Vite and your config on its own, which takes about as long as building a small app. Expect little gain for small projects and more as the build itself gets heavier. Each process also uses its own memory, which matters on small CI runners.
+- With the Tailwind v3 `tailwind` option, a parallel build stops with an error: the preset file is shared by every brand. Use the default there.
 
 A single brand can also be built without the CLI, using the environment variable directly:
 
@@ -208,7 +216,7 @@ vite preview --outDir dist/client-a
 
 `vite preview` serves what was built and nothing else: it does not read the brand setting, and `vite-brand switch` does not change what it shows. The plugin does nothing during preview, so the runtime directory of a dev server running at the same time is left alone.
 
-Each brand has its own runtime directory, so separate `vite build` processes can also build different brands at the same time, for example as a CI matrix or parallel tasks in a task runner:
+Separate `vite build` processes can also build different brands at the same time without the CLI, for example as a CI matrix or parallel tasks in a task runner:
 
 ```bash
 VITE_BRAND=client-a vite build --outDir dist/client-a --bypass-lock &

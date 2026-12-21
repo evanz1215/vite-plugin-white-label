@@ -187,9 +187,17 @@ pnpm brand build base client-a     # 空白分隔
 pnpm brand build base,client-a     # 逗號分隔亦可
 pnpm brand build --all             # 所有品牌
 pnpm brand build --all --mode staging  # Vite 的 mode:讀取 .env.staging
+pnpm brand build --all --concurrency auto  # 同時建置多個品牌
 ```
 
-每個品牌各自輸出完整站點到 `dist/<brand>/`,可直接部署為各客戶的站台根目錄。品牌會一個接一個建置。
+每個品牌各自輸出完整站點到 `dist/<brand>/`,可直接部署為各客戶的站台根目錄。預設一個接一個建置。
+
+`--concurrency <n>` 會同時建置最多 `n` 個品牌,每個品牌一個獨立的行程;`auto` 取品牌數與 CPU 核心數較小的那個。結果和逐一建置相同:
+
+- 每個品牌的輸出會在它建置完成時整段印出,不同品牌的輸出不會交錯。
+- 有品牌失敗時,已經在跑的會跑完,還沒開始的不再開始,指令以錯誤結束並列出失敗的品牌。
+- 每個行程都要各自載入 Vite 和你的設定檔,這段時間大約等於建置一個小專案。所以小專案幾乎不會變快,建置本身越重、效果越明顯。每個行程也各自占用記憶體,在規格較小的 CI 機器上要留意。
+- 使用 Tailwind v3 的 `tailwind` 選項時,平行建置會直接報錯:preset 檔是所有品牌共用的。這種專案請用預設值。
 
 單一品牌也可以不走 CLI,直接用環境變數:
 
@@ -208,7 +216,7 @@ vite preview --outDir dist/client-a
 
 `vite preview` 只提供已經建置好的內容:它不讀品牌設定,`vite-brand switch` 也不會改變它顯示的內容。preview 期間本套件不做任何事,所以同時在跑的 dev server 的 runtime 目錄不會被動到。
 
-每個品牌有自己的 runtime 目錄,所以也可以用各自獨立的 `vite build` 行程同時建置不同品牌,例如 CI 的 matrix 或 task runner 的平行 task:
+不透過 CLI,也可以用各自獨立的 `vite build` 行程同時建置不同品牌,例如 CI 的 matrix 或 task runner 的平行 task:
 
 ```bash
 VITE_BRAND=client-a vite build --outDir dist/client-a --bypass-lock &

@@ -16,7 +16,7 @@ import {
   type CliContext,
 } from "./actions";
 import { assertBrandName, DEFAULT_ENV_KEY } from "../options";
-import { buildBrands } from "./build";
+import { buildBrands, resolveConcurrency } from "./build";
 import { migrate } from "./migrate";
 
 export interface RunIO {
@@ -37,8 +37,10 @@ Commands:
                      (default: the brand name). Also writes tsconfig.brand-<brand>.json
                      when the tsconfig paths point at a brand directory
   isolate [brand]    Turn an inheriting brand into a standalone one
-  build <brands..>   Build each brand in turn into <out-dir>/<brand>/.
-                     --all builds every brand; --mode <mode> sets Vite's mode
+  build <brands..>   Build each brand into <out-dir>/<brand>/.
+                     --all builds every brand; --mode <mode> sets Vite's mode;
+                     --concurrency <n|auto> builds that many brands at the same
+                     time, each in its own process (default: 1)
   migrate            Update a project written for the single runtime directory of
                      earlier versions: rewrites paths into it (CSS @import/@source,
                      JS imports) to the @brand alias, deletes the old runtime
@@ -149,6 +151,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       config: { type: "string", short: "c" },
       all: { type: "boolean", short: "a", default: false },
       mode: { type: "string", short: "m" },
+      concurrency: { type: "string" },
       json: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       "runtime-dir": { type: "string", default: "./.runtime/brand" },
@@ -382,6 +385,8 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           envKey: ctx.envKey,
           configFile: values.config,
           mode: values.mode,
+          concurrency: resolveConcurrency(values.concurrency, brands.length),
+          log: (text) => void output.write(text),
         });
         break;
       }

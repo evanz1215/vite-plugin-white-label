@@ -4,6 +4,7 @@
 
 **Added**
 
+- `vite-brand build --concurrency <n|auto>` builds several brands at the same time, each in its own process. The output of each brand is printed as one block; when a brand fails, running builds finish, no further brand starts, and the command names the failed brands. The default stays one brand at a time. With the Tailwind v3 `tailwind` option a parallel build stops with an error, because the preset file is shared by every brand
 - `vite-brand migrate` updates a project written for the single runtime directory: it rewrites CSS `@import` / `@source` and JS imports that point into the old directory to the `@brand` alias, deletes the old runtime directories, and lists every other line that still mentions the old path. `--dry-run` only reports; `--runtime-dir` names an old `runtimeDir` other than `./.runtime/brand`
 - Tailwind v4's `@source` accepts the plugin's aliases: write `@source "@brand";` instead of a relative path into the runtime directory (`@source "../.runtime/brand";`). Tailwind resolves `@source` itself and ignores Vite aliases, where an alias fails silently: the build succeeds and the brand's classes are simply missing. The plugin now replaces the alias with the real path before Tailwind reads the CSS, for `@brand`, `@brand-components`, `@brand-router`, `@brand-assets` and your own `aliases`, with or without a subpath, wherever `whiteLabel()` sits in `plugins`. `@import "@brand/tailwind.css";` already works without help. Relative paths keep working
 - `public/` is merged file by file like the other brand files: the brand's `public`, then the `extends` brand's, then the project's own public directory. Shared files can stay in the project's `public/`, and a brand only adds the files it changes. Changes in any layer apply in dev without a restart
@@ -30,6 +31,7 @@
 
 **Changed**
 
+- `vite-brand build` builds a brand named more than once only once
 - **Breaking: each brand has its own runtime directory.** Brand files are composed into `.runtime/<brand>/brand` (was `.runtime/brand`) and the public directory into `.runtime/<brand>/public`. Starting one brand no longer replaces another brand's files, so different brands can build at the same time as separate `vite build` processes, and a dev server keeps its files while another brand is built. What changes for a project:
   - `runtimeDir` now names the directory that holds every brand's directory (default `./.runtime`, was `./.runtime/brand`). A `runtimeDir` that still points at the old brand directory stops the plugin with an error
   - `publicRuntimeDir` is removed; passing it is an error
