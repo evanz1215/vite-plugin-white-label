@@ -138,6 +138,26 @@ pnpm brand switch client-a   # 直接切換
 
 改寫 env 檔(預設 `.env.development`)的 `VITE_BRAND`,其他變數保留不動。若 `.env.development.local` 已定義 `VITE_BRAND`,則改寫該檔——Vite 讀取時它優先,寫 `.env.development` 不會生效。明確指定 `--env-file` 時一律以指定的為準。
 
+### `dev` — 同時開多個品牌
+
+```bash
+pnpm brand dev client-a client-b   # 每個品牌一個 dev server
+pnpm brand dev --all               # 所有品牌
+pnpm brand dev --all --port 4000   # port 依序為 4000、4001⋯
+```
+
+每個品牌各啟動一個 dev server,全部同時開著,可以在瀏覽器分頁並排比較不同品牌。品牌不是從 env 檔讀的,env 檔也不會被改:每個 server 直接被指定品牌,`vite-brand switch` 不會影響它們。
+
+- **Port。** 第一個品牌用 `--port`(預設 `5173`),之後每個品牌依序加 1。這會取代 Vite 設定檔裡的 `server.port`。port 被占用時,Vite 會往後找下一個可用的。所有 server 都啟動後會列出各自的網址。
+- **輸出。** 每一行前面都標上品牌,例如 `[client-a]`。
+- **停止。** Ctrl+C 會全部停止。某個 server 自己結束時(例如設定檔錯誤),其他的也會一起停止,指令以錯誤結束並指出是哪一個。
+- **熱更新**照常運作。修改一個被多個品牌繼承的檔案,每個品牌都會更新。
+- **相依套件快取。** 同時開一個以上的品牌時,每個 server 把 Vite 預先打包的相依套件放在自己的目錄 `<cacheDir>/<brand>`(預設 `node_modules/.vite/<brand>`)。共用同一個目錄的話,幾個 server 啟動時會互相換掉對方的檔案。每個品牌第一次啟動時會預先打包一次。
+- 每個 server 是獨立的行程,各自占用記憶體。
+- 使用 Tailwind v3 的 `tailwind` 選項時,請一次開一個品牌(`vite-brand dev client-a`):preset 檔是所有品牌共用的,同時開多個會直接報錯。
+
+只開一個品牌時,`vite-brand dev client-a` 等同於用該品牌執行 `vite`,而且不會動到 env 檔。
+
 ### `create` — 建立新品牌
 
 ```bash
@@ -239,16 +259,18 @@ pnpm brand migrate
 
 ### 通用選項
 
-| 選項              | 預設               | 說明                          |
-| ----------------- | ------------------ | ----------------------------- |
-| `--dir`           | `./brands`         | brands 目錄                   |
-| `--env-file`      | `.env.development` | 品牌環境變數檔                |
-| `--env-key`       | `VITE_BRAND`       | 品牌環境變數名                |
-| `--out-dir`, `-o` | `dist`             | `build` 的輸出根目錄          |
-| `--config`, `-c`  | 自動尋找           | `build` 用的 vite config 路徑 |
-| `--all`, `-a`     |                    | `build` 所有品牌              |
-| `--mode`, `-m`    | `production`       | `build` 用的 Vite mode        |
-| `--json`          |                    | `list` 輸出 JSON              |
+| 選項              | 預設               | 說明                                                       |
+| ----------------- | ------------------ | ---------------------------------------------------------- |
+| `--dir`           | `./brands`         | brands 目錄                                                |
+| `--env-file`      | `.env.development` | 品牌環境變數檔                                             |
+| `--env-key`       | `VITE_BRAND`       | 品牌環境變數名                                             |
+| `--out-dir`, `-o` | `dist`             | `build` 的輸出根目錄                                       |
+| `--config`, `-c`  | 自動尋找           | `dev` 與 `build` 用的 vite config 路徑                     |
+| `--all`, `-a`     |                    | `dev` / `build` 所有品牌                                   |
+| `--mode`, `-m`    | Vite 的預設值      | `dev`(`development`)與 `build`(`production`)用的 Vite mode |
+| `--port`, `-p`    | `5173`             | `dev`:第一個品牌的 port,之後每個品牌加 1                   |
+| `--concurrency`   | `1`                | `build`:同時建置的品牌數,數字或 `auto`                     |
+| `--json`          |                    | `list` 輸出 JSON                                           |
 
 ## 選項(`whiteLabel()` 的參數)
 

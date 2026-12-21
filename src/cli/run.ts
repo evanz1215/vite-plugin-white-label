@@ -1,6 +1,6 @@
 /**
  * CLI 解析與指令分派(可測試:錯誤用 throw,互動用 io 注入)。
- * list / check / switch / create / isolate / build / migrate,全用 node:util parseArgs + readline,零依賴。
+ * list / check / switch / create / isolate / dev / build / migrate,全用 node:util parseArgs + readline,零依賴。
  */
 import path from "path";
 import { existsSync, readFileSync } from "fs";
@@ -17,11 +17,16 @@ import {
 } from "./actions";
 import { assertBrandName, DEFAULT_ENV_KEY } from "../options";
 import { buildBrands, resolveConcurrency } from "./build";
+import { devBrands, resolvePort, type DevServerInfo } from "./dev";
 import { migrate } from "./migrate";
 
 export interface RunIO {
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
+  /** dev:中止時關掉所有 dev server(預設:這個行程收到 SIGINT / SIGTERM 時) */
+  signal?: AbortSignal;
+  /** dev:所有 dev server 都起來之後呼叫一次 */
+  onDevReady?: (servers: DevServerInfo[]) => void;
 }
 
 const HELP = `vite-brand <command>
@@ -37,6 +42,10 @@ Commands:
                      (default: the brand name). Also writes tsconfig.brand-<brand>.json
                      when the tsconfig paths point at a brand directory
   isolate [brand]    Turn an inheriting brand into a standalone one
+  dev <brands..>     Start one dev server per brand, all at the same time, without
+                     changing the env file. --all starts every brand;
+                     --port <n> is the first brand's port (default: 5173), each
+                     next brand gets the next one; --mode <mode> sets Vite's mode
   build <brands..>   Build each brand into <out-dir>/<brand>/.
                      --all builds every brand; --mode <mode> sets Vite's mode;
                      --concurrency <n|auto> builds that many brands at the same
@@ -54,7 +63,7 @@ Options:
                    or .env.development.local when it already defines the variable)
   --env-key        Name of the brand variable (default: VITE_BRAND)
   --out-dir, -o    Output root for build (default: dist)
-  --config, -c     Vite config file for build (default: found automatically)
+  --config, -c     Vite config file for dev and build (default: found automatically)
   --help, -h       Show this help
 `;
 
@@ -152,6 +161,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       all: { type: "boolean", short: "a", default: false },
       mode: { type: "string", short: "m" },
       concurrency: { type: "string" },
+      port: { type: "string", short: "p" },
       json: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       "runtime-dir": { type: "string", default: "./.runtime/brand" },
@@ -177,6 +187,21 @@ export const run = async (argv: string[], io: RunIO = {}) => {
     const brands = await listBrands(ctx.brandsDir);
     if (brands.length === 0) {
       throw new Error(`No brands found in ${ctx.brandsDir}`);
+    }
+    return brands;
+  };
+
+  /** dev / build 的品牌清單:位置參數(空白或逗號分隔),或 --all */
+  const brandArgs = async (name: string) => {
+    const named = args.flatMap((t) => t.split(",")).filter(Boolean);
+    if (values.all && named.length > 0) {
+      throw new Error(`${name} takes either brand names or --all, not both`);
+    }
+    const brands = values.all
+      ? (await requireBrands()).map((t) => t.name)
+      : named;
+    if (brands.length === 0) {
+      throw new Error(`${name} needs at least one brand, or --all`);
     }
     return brands;
   };
@@ -367,17 +392,38 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         break;
       }
 
+      case "dev": {
+        const brands = await brandArgs("dev");
+        const port = resolvePort(values.port);
+        // Ctrl+C / 被終止:先把子行程的 dev server 關好再結束
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        const signal = io.signal ?? controller.signal;
+        if (!io.signal) {
+          process.once("SIGINT", abort);
+          process.once("SIGTERM", abort);
+        }
+        try {
+          await devBrands({
+            brandsDir: ctx.brandsDir,
+            brands,
+            envKey: ctx.envKey,
+            configFile: values.config,
+            mode: values.mode,
+            port,
+            signal,
+            onReady: io.onDevReady,
+            log: (text) => void output.write(text),
+          });
+        } finally {
+          process.off("SIGINT", abort);
+          process.off("SIGTERM", abort);
+        }
+        break;
+      }
+
       case "build": {
-        const named = args.flatMap((t) => t.split(",")).filter(Boolean);
-        if (values.all && named.length > 0) {
-          throw new Error("build takes either brand names or --all, not both");
-        }
-        const brands = values.all
-          ? (await requireBrands()).map((t) => t.name)
-          : named;
-        if (brands.length === 0) {
-          throw new Error("build needs at least one brand, or --all");
-        }
+        const brands = await brandArgs("build");
         await buildBrands({
           brandsDir: ctx.brandsDir,
           brands,

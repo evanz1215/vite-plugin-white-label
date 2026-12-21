@@ -57,12 +57,12 @@ export const tailwindPlugin = (
 
     async configResolved() {
       if (!getCtx().tailwind) return;
-      // preset 是所有品牌共用的一個檔案:同時建置的品牌會互相覆蓋,
-      // 建出來的 CSS 可能用到別的品牌的設定,而且不會有任何錯誤訊息
+      // preset 是所有品牌共用的一個檔案:同時建置(或同時開 dev server)的品牌會互相
+      // 覆蓋,CSS 可能用到別的品牌的設定,而且不會有任何錯誤訊息
       if (process.env[PARALLEL_ENV]) {
         throw new Error(
-          `[vite-plugin-white-label] The tailwind option (Tailwind v3 preset sync) cannot be used when brands build at the same time: ` +
-            `every brand writes the same preset file. Build with --concurrency 1.`,
+          `[vite-plugin-white-label] The tailwind option (Tailwind v3 preset sync) cannot be used when several brands run at the same time: ` +
+            `every brand writes the same preset file. Build with --concurrency 1, and start one brand at a time with vite-brand dev.`,
         );
       }
       // 來源已不是 runtimeDir,這裡等待只是避免 shadow 失敗時仍寫出 preset
