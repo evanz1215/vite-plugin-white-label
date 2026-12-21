@@ -53,12 +53,14 @@ describe("createShadow", () => {
     await fs.mkdir(path.join(root, "brands/node_modules"));
 
     await expect(createShadow(ctx, {})).rejects.toThrow(
-      /找不到品牌「default」.*可用的品牌:base, client/,
+      /Brand "default" not found.*Available brands: base, client/,
     );
     expect(existsSync(ctx.runtimeDir)).toBe(false);
 
     const noDir = resolveOptions({ brandsDir: "./nope" }, {}, root);
-    await expect(createShadow(noDir, {})).rejects.toThrow("找不到品牌目錄");
+    await expect(createShadow(noDir, {})).rejects.toThrow(
+      "Brands directory not found",
+    );
 
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -67,7 +69,7 @@ describe("createShadow", () => {
     const { root, ctx } = await setup();
 
     await expect(createShadow(ctx, { extends: "ghost" })).rejects.toThrow(
-      "extends 指向不存在的品牌「ghost」",
+      'extends "ghost", which does not exist',
     );
 
     await fs.rm(root, { recursive: true, force: true });
@@ -84,7 +86,7 @@ describe("createShadow", () => {
     try {
       await createShadow(ctx, { extends: "base" });
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining("「base」本身繼承自「client」"),
+        expect.stringContaining('"base" itself extends "client"'),
       );
       expect(existsSync(path.join(ctx.runtimeDir, "views/Home.vue"))).toBe(
         true,
@@ -118,7 +120,7 @@ describe("runtimeDir 所有權防護", () => {
     await fs.mkdir(ctx.runtimeDir, { recursive: true });
     await fs.writeFile(path.join(ctx.runtimeDir, "precious.txt"), "keep me");
 
-    await expect(createShadow(ctx, {})).rejects.toThrow("拒絕刪除");
+    await expect(createShadow(ctx, {})).rejects.toThrow("refusing to delete");
     expect(
       await fs.readFile(path.join(ctx.runtimeDir, "precious.txt"), "utf8"),
     ).toBe("keep me");
@@ -231,7 +233,7 @@ describe("extends 邊界", () => {
     })();
 
     expect(() => readBrandConfig(path.join(root, "brands"), "client")).toThrow(
-      "品牌名不合法",
+      "Invalid brand name",
     );
 
     await cleanup();
@@ -264,7 +266,7 @@ describe("codex 回饋修正", () => {
     );
 
     expect(() => readBrandConfig(path.join(r, "brands"), "a")).toThrow(
-      "title 必須是字串",
+      "title in brand a must be a string",
     );
 
     await fs.rm(r, { recursive: true, force: true });

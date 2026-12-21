@@ -24,7 +24,7 @@ export const buildBrands = async (opts: {
   for (const brand of opts.brands) {
     assertBrandName(brand);
     if (!existsSync(path.join(opts.brandsDir, brand))) {
-      throw new Error(`品牌不存在:${brand}`);
+      throw new Error(`Brand does not exist: ${brand}`);
     }
   }
 
@@ -47,6 +47,6 @@ export const buildBrands = async (opts: {
   }
 
   console.log(
-    `\n[vite-plugin-white-label] ✔ ${opts.brands.length} 個品牌已打包到 ${opts.outDir}/<brand>/\n`,
+    `\n[vite-plugin-white-label] ✔ Built ${opts.brands.length} brand(s) into ${opts.outDir}/<brand>/\n`,
   );
 };

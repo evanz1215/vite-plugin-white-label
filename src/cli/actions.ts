@@ -122,10 +122,10 @@ export const createBrand = async (
 
   const target = path.join(ctx.brandsDir, name);
   if (existsSync(target)) {
-    throw new Error(`品牌已存在:${name}`);
+    throw new Error(`Brand already exists: ${name}`);
   }
   if (!existsSync(path.join(ctx.brandsDir, from))) {
-    throw new Error(`來源品牌不存在:${from}`);
+    throw new Error(`Source brand does not exist: ${from}`);
   }
 
   const fromConfig = readBrandConfig(ctx.brandsDir, from);
@@ -291,7 +291,9 @@ export const isolateBrand = async (ctx: CliContext, brand: string) => {
   assertBrandName(brand);
   const config = readBrandConfig(ctx.brandsDir, brand);
   if (!config.extends) {
-    throw new Error(`品牌 ${brand} 沒有 extends 設定,毋須獨立`);
+    throw new Error(
+      `Brand ${brand} has no extends setting, so there is nothing to isolate`,
+    );
   }
 
   await copyBrandFiles(

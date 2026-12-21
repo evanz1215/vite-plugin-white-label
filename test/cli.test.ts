@@ -148,9 +148,9 @@ describe("cli actions", () => {
     expect(readBrandConfig(ctx.brandsDir, "client").extends).toBeUndefined();
 
     await expect(createBrand(ctx, "client", "base", false)).rejects.toThrow(
-      "品牌已存在",
+      "Brand already exists",
     );
-    await expect(isolateBrand(ctx, "base")).rejects.toThrow("沒有 extends");
+    await expect(isolateBrand(ctx, "base")).rejects.toThrow("has no extends");
 
     expect((await listBrands(ctx.brandsDir)).map((t) => t.name)).toEqual([
       "base",
@@ -333,7 +333,7 @@ describe("writeBrandTsconfig", () => {
     process.chdir(root); // create 以 process.cwd() 為專案根目錄
     try {
       const out = await runCli(["create", "client-b", "-f", "base"]);
-      expect(out).toContain("已產生 tsconfig.brand-client-b.json");
+      expect(out).toContain("Wrote tsconfig.brand-client-b.json");
       expect(out).toContain("tsc -p tsconfig.brand-client-b.json");
     } finally {
       process.chdir(cwd);
@@ -358,8 +358,8 @@ describe("writeBrandTsconfig", () => {
     process.chdir(root);
     try {
       const out = await runCli(["create", "client-c", "-f", "client"]);
-      expect(out).toContain("client 本身繼承自 base");
-      expect(out).toContain("client-c 改為繼承 base");
+      expect(out).toContain("client itself extends base");
+      expect(out).toContain("made client-c extend base");
     } finally {
       process.chdir(cwd);
     }
@@ -402,8 +402,8 @@ describe("cli run", () => {
         input,
         output,
       }),
-    ).rejects.toThrow("輸入已結束");
-    expect(printed.match(/無效的選項/g)).toBeNull();
+    ).rejects.toThrow("Input has ended");
+    expect(printed.match(/Invalid option/g)).toBeNull();
 
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -417,15 +417,15 @@ describe("cli run", () => {
     const { root, ctx } = await setup();
     const base = ["--dir", ctx.brandsDir, "--env-file", ctx.envFile];
 
-    await expect(runCli(["nope", ...base])).rejects.toThrow("未知指令");
+    await expect(runCli(["nope", ...base])).rejects.toThrow("Unknown command");
     await expect(runCli(["switch", "ghost", ...base])).rejects.toThrow(
-      "品牌不存在:ghost",
+      "Brand does not exist: ghost",
     );
     await expect(runCli(["build", ...base])).rejects.toThrow(
-      "build 需要至少一個品牌",
+      "build needs at least one brand",
     );
     await expect(runCli(["build", "ghost", ...base])).rejects.toThrow(
-      "品牌不存在:ghost",
+      "Brand does not exist: ghost",
     );
 
     await fs.rm(root, { recursive: true, force: true });
@@ -443,7 +443,7 @@ describe("cli run", () => {
       ctx.envFile,
     ]);
 
-    expect(out).toContain("已切換品牌:client");
+    expect(out).toContain("Switched to brand client");
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
 
     await fs.rm(root, { recursive: true, force: true });
@@ -460,7 +460,7 @@ describe("cli run", () => {
       // .local 沒有品牌變數 → 維持預設的 .env.development
       await fs.writeFile(local, "VITE_OTHER=keep\n");
       expect(await runCli(["switch", "client"])).toContain(
-        "已切換品牌:client(.env.development)",
+        "Switched to brand client (.env.development)",
       );
       expect(readFileSync(plain, "utf8")).toBe("VITE_BRAND=client\n");
       expect(readFileSync(local, "utf8")).toBe("VITE_OTHER=keep\n");
@@ -468,13 +468,15 @@ describe("cli run", () => {
       // .local 已定義品牌變數 → 它優先於 .env.development,寫後者會無效
       await fs.writeFile(local, "VITE_BRAND=client\n");
       expect(await runCli(["switch", "base"])).toContain(
-        "已切換品牌:base(.env.development.local)",
+        "Switched to brand base (.env.development.local)",
       );
       expect(readFileSync(local, "utf8")).toBe("VITE_BRAND=base\n");
       expect(readFileSync(plain, "utf8")).toBe("VITE_BRAND=client\n");
 
       // 互動選單的「當前品牌」也讀同一個檔:base 不可選
-      expect(await runCli(["switch"], "1\n2\n")).toContain("該選項不可選");
+      expect(await runCli(["switch"], "1\n2\n")).toContain(
+        "That option cannot be chosen",
+      );
       expect(readFileSync(local, "utf8")).toBe("VITE_BRAND=client\n");
 
       // 明確指定 --env-file 時照指定的寫
@@ -498,9 +500,9 @@ describe("cli run", () => {
       "1\n2\n",
     );
 
-    expect(out).toContain("1) base (當前品牌)");
+    expect(out).toContain("1) base (current)");
     expect(out).toContain("2) client");
-    expect(out).toContain("該選項不可選");
+    expect(out).toContain("That option cannot be chosen");
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
 
     await fs.rm(root, { recursive: true, force: true });
@@ -514,7 +516,7 @@ describe("cli run", () => {
       "99\n2\n",
     );
 
-    expect(out).toContain("無效的選項");
+    expect(out).toContain("Invalid option");
     expect(readFileSync(ctx.envFile, "utf8")).toContain("VITE_BRAND=client");
 
     await fs.rm(root, { recursive: true, force: true });
@@ -534,8 +536,8 @@ describe("cli run", () => {
       ctx.envFile,
     ]);
 
-    expect(out).toContain("品牌 client-b 已建立(來源:base)");
-    expect(out).toContain("public 不會被複製/繼承");
+    expect(out).toContain("Created brand client-b (source: base)");
+    expect(out).toContain("neither copied nor inherited");
     expect(readBrandConfig(ctx.brandsDir, "client-b").extends).toBe("base");
 
     await fs.rm(root, { recursive: true, force: true });
@@ -550,8 +552,8 @@ describe("cli run", () => {
       "AB\nclient-c\n2\nClient C\n",
     );
 
-    expect(out).toContain("僅限小寫英數與 -");
-    expect(out).toContain("請輸入頁面標題(直接 Enter 使用 client-c)");
+    expect(out).toContain("lowercase letters, digits and - only");
+    expect(out).toContain("Page title (press Enter to use client-c)");
     const config = readBrandConfig(ctx.brandsDir, "client-c");
     expect(config.title).toBe("Client C");
     expect(config.extends).toBeUndefined(); // isolate 不繼承
@@ -591,7 +593,7 @@ describe("cli run", () => {
       ctx.envFile,
     ]);
 
-    expect(out).not.toContain("請輸入頁面標題");
+    expect(out).not.toContain("Page title");
     expect(readBrandConfig(ctx.brandsDir, "client-e")).toEqual({
       title: "Client E",
       extends: "base",
@@ -610,7 +612,7 @@ describe("cli run", () => {
 
     expect(out).toContain("1) client");
     expect(out).not.toContain("1) base");
-    expect(out).toContain("品牌 client 已獨立");
+    expect(out).toContain("Brand client is now standalone");
     expect(readBrandConfig(ctx.brandsDir, "client").extends).toBeUndefined();
 
     await fs.rm(root, { recursive: true, force: true });
@@ -622,7 +624,7 @@ describe("cli run", () => {
 
     await expect(
       runCli(["isolate", "--dir", ctx.brandsDir, "--env-file", ctx.envFile]),
-    ).rejects.toThrow("沒有可獨立的品牌");
+    ).rejects.toThrow("No brand to isolate");
 
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -647,7 +649,7 @@ describe("路徑邊界", () => {
       "",
     ];
     for (const name of bad) {
-      expect(() => assertBrandName(name), name).toThrow("品牌名不合法");
+      expect(() => assertBrandName(name), name).toThrow("Invalid brand name");
     }
   });
 
@@ -659,10 +661,10 @@ describe("路徑邊界", () => {
     expect(assertInside(base, base)).toBe(base); // base 自身視為在內
 
     expect(() => assertInside(base, path.resolve(base, ".."))).toThrow(
-      "路徑逃逸",
+      "Path escapes its base",
     );
     expect(() => assertInside(base, path.resolve(base, "../sibling"))).toThrow(
-      "路徑逃逸",
+      "Path escapes its base",
     );
   });
 
@@ -681,7 +683,7 @@ describe("路徑邊界", () => {
           outDir: "dist",
           envKey: "VITE_BRAND",
         }),
-      ).rejects.toThrow("品牌名不合法");
+      ).rejects.toThrow("Invalid brand name");
     } finally {
       process.chdir(cwd);
     }
@@ -706,7 +708,7 @@ describe("路徑邊界", () => {
           outDir: "..",
           envKey: "VITE_BRAND",
         }),
-      ).rejects.toThrow("路徑逃逸");
+      ).rejects.toThrow("Path escapes its base");
     } finally {
       process.chdir(cwd);
     }
@@ -720,12 +722,12 @@ describe("路徑邊界", () => {
 
     await expect(
       runCli(["create", "../outside", "-f", "base", ...base]),
-    ).rejects.toThrow("品牌名不合法");
+    ).rejects.toThrow("Invalid brand name");
     expect(existsSync(path.join(root, "outside"))).toBe(false);
 
     await expect(
       createBrand(ctx, "ok-name", "../../etc", false),
-    ).rejects.toThrow("品牌名不合法");
+    ).rejects.toThrow("Invalid brand name");
 
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -735,10 +737,10 @@ describe("路徑邊界", () => {
     const base = ["--dir", ctx.brandsDir, "--env-file", ctx.envFile];
 
     await expect(runCli(["switch", "../x", ...base])).rejects.toThrow(
-      "品牌名不合法",
+      "Invalid brand name",
     );
     await expect(runCli(["isolate", "../x", ...base])).rejects.toThrow(
-      "品牌名不合法",
+      "Invalid brand name",
     );
 
     await fs.rm(root, { recursive: true, force: true });
@@ -747,9 +749,9 @@ describe("路徑邊界", () => {
   it("resolveOptions 擋下由 env 注入的逃逸品牌名", () => {
     expect(() =>
       resolveOptions({}, { VITE_BRAND: "../../etc" }, "/proj"),
-    ).toThrow("品牌名不合法");
+    ).toThrow("Invalid brand name");
     expect(() => resolveOptions({ defaultBrand: "../x" }, {}, "/proj")).toThrow(
-      "品牌名不合法",
+      "Invalid brand name",
     );
   });
 });
@@ -835,7 +837,7 @@ describe("JSONC 註解遺失警告", () => {
       ctx.envFile,
     ]);
 
-    expect(out).toContain("註解");
+    expect(out).toContain("comments");
 
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -852,7 +854,7 @@ describe("JSONC 註解遺失警告", () => {
       ctx.envFile,
     ]);
 
-    expect(out).not.toContain("註解");
+    expect(out).not.toContain("comments");
 
     await fs.rm(root, { recursive: true, force: true });
   });

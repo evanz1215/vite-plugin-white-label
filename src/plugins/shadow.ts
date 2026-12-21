@@ -40,8 +40,8 @@ const clearRuntimeDir = async (runtimeDir: string) => {
     const entries = await fs.readdir(runtimeDir);
     if (entries.length > 0 && !existsSync(path.join(runtimeDir, MARKER))) {
       throw new Error(
-        `runtimeDir 已存在且不是本套件建立的,拒絕刪除:${runtimeDir}` +
-          `\n若確定要用這個目錄,請先自行清空。`,
+        `runtimeDir already exists and was not created by vite-plugin-white-label, refusing to delete it: ${runtimeDir}` +
+          `\nTo use this directory anyway, empty it yourself first.`,
       );
     }
     // marker 永遠不刪,只清其餘項目:清到一半失敗(dev 重啟重疊、Windows 暫時
@@ -104,7 +104,7 @@ const checkBrandDirs = (
 ) => {
   if (!isDir(ctx.brandsDir)) {
     throw new Error(
-      `[vite-plugin-white-label] 找不到品牌目錄:${ctx.brandsDir}`,
+      `[vite-plugin-white-label] Brands directory not found: ${ctx.brandsDir}`,
     );
   }
   if (!isDir(path.join(ctx.brandsDir, ctx.brand))) {
@@ -112,24 +112,24 @@ const checkBrandDirs = (
       .filter((e) => e.isDirectory() && isBrandName(e.name))
       .map((e) => e.name);
     throw new Error(
-      `[vite-plugin-white-label] 找不到品牌「${ctx.brand}」(${ctx.brandsDir})。` +
-        `可用的品牌:${brands.join(", ") || "(無)"}。` +
-        `品牌取自目前 mode 的 env 檔(build 預設讀 .env.production,不會讀 .env.development),` +
-        `未設定時使用 defaultBrand;也可改用 vite-brand build <brand> 建置。`,
+      `[vite-plugin-white-label] Brand "${ctx.brand}" not found in ${ctx.brandsDir}. ` +
+        `Available brands: ${brands.join(", ") || "(none)"}. ` +
+        `The brand comes from the env files of the current mode (a build reads .env.production, not .env.development); ` +
+        `when none sets it, defaultBrand is used. You can also build with vite-brand build <brand>.`,
     );
   }
   if (!brandConfig.extends) return;
   if (!isDir(path.join(ctx.brandsDir, brandConfig.extends))) {
     throw new Error(
-      `[vite-plugin-white-label] 品牌「${ctx.brand}」的 extends 指向不存在的品牌「${brandConfig.extends}」`,
+      `[vite-plugin-white-label] Brand "${ctx.brand}" extends "${brandConfig.extends}", which does not exist`,
     );
   }
   const upper = readBrandConfig(ctx.brandsDir, brandConfig.extends).extends;
   if (upper) {
     console.warn(
-      `[vite-plugin-white-label] 「${brandConfig.extends}」本身繼承自「${upper}」,` +
-        `但繼承只解析一層:「${ctx.brand}」不會帶入「${upper}」的檔案。` +
-        `可用 vite-brand isolate ${brandConfig.extends} 把它實體化。`,
+      `[vite-plugin-white-label] "${brandConfig.extends}" itself extends "${upper}", ` +
+        `but inheritance is one level deep: "${ctx.brand}" does not get the files of "${upper}". ` +
+        `Run vite-brand isolate ${brandConfig.extends} to make it standalone.`,
     );
   }
 };

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Changed**
+
+- All CLI output (help, prompts, menus, results) and every error and warning the plugin and CLI raise are now in English; they were Chinese only. Scripts that match the old Chinese messages need updating
+
 ## 0.2.1
 
 **Fixed**

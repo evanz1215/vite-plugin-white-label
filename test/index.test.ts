@@ -52,7 +52,7 @@ describe("whiteLabel", () => {
     ]);
 
     // 品牌設定在 context 的 config hook 才解析,在那之前取用要明確報錯
-    expect(() => (plugins[1].config as Function)()).toThrow("尚未解析");
+    expect(() => (plugins[1].config as Function)()).toThrow("not resolved yet");
 
     // alias plugin 注入 @brand 系列
     expect(Object.keys(runConfigHooks(plugins).alias.resolve.alias)).toEqual([
@@ -83,9 +83,9 @@ describe("shadowReady", () => {
     runConfigHooks(plugins, { root });
     const waiting = (tailwind.configResolved as Function)();
     await expect((shadow.configResolved as Function)()).rejects.toThrow(
-      "拒絕刪除",
+      "refusing to delete",
     );
-    await expect(waiting).rejects.toThrow("拒絕刪除");
+    await expect(waiting).rejects.toThrow("refusing to delete");
 
     // 排除障礙後以同一組實例再解析一次(dev server 重啟):等待的是新的一輪,
     // 不會卡在上一輪已經 reject 的結果
@@ -298,7 +298,9 @@ describe("vite preview(整組 plugin 停用)", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "vpt-preview-"));
 
     // 對照組:同樣的專案在 dev / build 會因為找不到品牌而停下來
-    await expect(resolveIn(root, {})).rejects.toThrow("找不到品牌目錄");
+    await expect(resolveIn(root, {})).rejects.toThrow(
+      "Brands directory not found",
+    );
 
     const config = await resolvePreview(root, {});
     expect(existsSync(path.join(root, ".runtime"))).toBe(false);
