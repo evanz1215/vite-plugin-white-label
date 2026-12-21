@@ -12,6 +12,7 @@
 **Changed**
 
 - HMR filtering moved from `handleHotUpdate` to Vite's `hotUpdate` hook (Vite 6+), which also sees deletions. Vite's own handling of runtime-file deletions is suppressed, since the old server would otherwise ask the browser to refetch modules during a brand switch. When a brand file with no fallback is deleted and a loaded page uses it, the plugin triggers a full reload instead
+- All CLI output (help, prompts, menus, results) and every error and warning the plugin and CLI raise are now in English; they were Chinese only. Scripts that match the old Chinese messages need updating
 
 ## 0.2.1
 

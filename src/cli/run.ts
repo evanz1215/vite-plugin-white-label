@@ -24,22 +24,23 @@ export interface RunIO {
 
 const HELP = `vite-brand <command>
 
-指令:
-  switch [brand]              切換品牌(改寫 env 檔的品牌變數)
-  create [brand]              建立新品牌(--from/-f 來源;--isolate/-i 完整複製不繼承;
-                              --title/-t 頁面標題,預設為品牌名稱);
-                              tsconfig 的 paths 指向品牌目錄時,一併產生 tsconfig.brand-<brand>.json
-  isolate [brand]             將繼承品牌獨立成完整品牌
-  build <brands..>            依序打包多個品牌,各自輸出到 <out-dir>/<brand>/
+Commands:
+  switch [brand]     Switch the active brand (rewrites the brand variable in the env file)
+  create [brand]     Create a brand. --from/-f <source>; --isolate/-i copies everything
+                     instead of inheriting; --title/-t <title> sets the page title
+                     (default: the brand name). Also writes tsconfig.brand-<brand>.json
+                     when the tsconfig paths point at a brand directory
+  isolate [brand]    Turn an inheriting brand into a standalone one
+  build <brands..>   Build each brand in turn into <out-dir>/<brand>/
 
-選項:
-  --dir       brands 目錄(預設 ./brands)
-  --env-file  品牌環境變數檔(預設 .env.development;
-              .env.development.local 已定義品牌變數時改用它)
-  --env-key   品牌環境變數名(預設 VITE_BRAND)
-  --out-dir, -o  build 輸出根目錄(預設 dist)
-  --config, -c   build 用的 vite config 路徑(預設自動尋找)
-  --help, -h     顯示說明
+Options:
+  --dir            Brands directory (default: ./brands)
+  --env-file       Env file holding the brand variable (default: .env.development,
+                   or .env.development.local when it already defines the variable)
+  --env-key        Name of the brand variable (default: VITE_BRAND)
+  --out-dir, -o    Output root for build (default: dist)
+  --config, -c     Vite config file for build (default: found automatically)
+  --help, -h       Show this help
 `;
 
 /** env 檔中 key 的值;檔案不存在或沒有這個 key 時為 undefined */
@@ -82,7 +83,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
     if (done) {
       output.write("\n");
       throw new Error(
-        "輸入已結束,無法互動詢問;請改用指令參數(見 vite-brand --help)",
+        "Input has ended, so the question cannot be asked; pass the value as an argument instead (see vite-brand --help)",
       );
     }
     return value;
@@ -99,12 +100,12 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       output.write(`  ${i + 1}) ${c.name}${hint}\n`);
     });
     for (;;) {
-      const answer = await question("請輸入編號: ");
+      const answer = await question("Enter a number: ");
       const choice = choices[Number(answer) - 1];
       if (choice && !choice.disabled) return choice.name;
       const msg = choice
-        ? "該選項不可選,請重新輸入\n"
-        : "無效的選項,請重新輸入\n";
+        ? "That option cannot be chosen, try again\n"
+        : "Invalid option, try again\n";
       output.write(msg);
     }
   };
@@ -154,7 +155,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
   const requireBrands = async () => {
     const brands = await listBrands(ctx.brandsDir);
     if (brands.length === 0) {
-      throw new Error(`找不到任何品牌(${ctx.brandsDir})`);
+      throw new Error(`No brands found in ${ctx.brandsDir}`);
     }
     return brands;
   };
@@ -168,21 +169,21 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         const brand =
           args[0] ??
           (await pick(
-            "請選擇要切換的品牌",
+            "Choose the brand to switch to",
             brands.map((t) => ({
               name: t.name,
-              hint: t.name === current ? "(當前品牌)" : "",
+              hint: t.name === current ? "(current)" : "",
               disabled: t.name === current,
             })),
           ));
 
         assertBrandName(brand);
         if (!brands.some((t) => t.name === brand)) {
-          throw new Error(`品牌不存在:${brand}`);
+          throw new Error(`Brand does not exist: ${brand}`);
         }
         switchBrand(ctx, brand);
         output.write(
-          `\n${green("✔")} 已切換品牌:${brand}(${path.relative(process.cwd(), ctx.envFile)})\n`,
+          `\n${green("✔")} Switched to brand ${brand} (${path.relative(process.cwd(), ctx.envFile)})\n`,
         );
         break;
       }
@@ -192,10 +193,10 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         const name = assertBrandName(
           args[0] ??
             (await ask(
-              "請輸入品牌名稱",
+              "Brand name",
               (input) =>
                 /^[a-z0-9][a-z0-9-]{2,}$/.test(input) ||
-                "至少 3 個字元,僅限小寫英數與 -",
+                "At least 3 characters: lowercase letters, digits and - only",
             )),
         );
 
@@ -203,10 +204,10 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         const from =
           values.from ??
           (await pick(
-            "請選擇來源品牌",
+            "Choose the source brand",
             brands.map((t) => ({
               name: t.name,
-              hint: t.config.extends ? `(繼承自 ${t.config.extends})` : "",
+              hint: t.config.extends ? `(extends ${t.config.extends})` : "",
             })),
           ));
 
@@ -215,7 +216,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           values.title ??
           (interactive
             ? (await ask(
-                `請輸入頁面標題(直接 Enter 使用 ${name})`,
+                `Page title (press Enter to use ${name})`,
                 () => true,
               )) || name
             : name);
@@ -227,16 +228,20 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           values.isolate,
           title,
         );
-        output.write(`\n${green("✔")} 品牌 ${name} 已建立(來源:${from})\n`);
+        output.write(
+          `\n${green("✔")} Created brand ${name} (source: ${from})\n`,
+        );
         if (!values.isolate && created.extends !== from) {
           output.write(
-            `${yellow("!")} ${from} 本身繼承自 ${created.extends},繼承只支援一層:` +
-              `已複製 ${from} 的檔案,${name} 改為繼承 ${created.extends}` +
-              `(之後 ${from} 的修改不會自動帶到 ${name})\n`,
+            `${yellow("!")} ${from} itself extends ${created.extends}, and inheritance is one level deep: ` +
+              `copied ${from}'s files and made ${name} extend ${created.extends} ` +
+              `(later changes to ${from} will not reach ${name})\n`,
           );
         }
         if (created.commentsLost) {
-          output.write(`${yellow("!")} 來源 config.jsonc 的註解未能保留\n`);
+          output.write(
+            `${yellow("!")} The comments in the source config.jsonc were not kept\n`,
+          );
         }
         const tsconfig = await writeBrandTsconfig(
           process.cwd(),
@@ -246,17 +251,17 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         );
         if (tsconfig?.referenced) {
           output.write(
-            `${green("✔")} 已產生 ${tsconfig.file} 並加入 tsconfig.json 的 references\n`,
+            `${green("✔")} Wrote ${tsconfig.file} and added it to the references in tsconfig.json\n`,
           );
         } else if (tsconfig) {
           output.write(
-            `${green("✔")} 已產生 ${tsconfig.file}\n` +
-              `${yellow("!")} 請將它加入 tsconfig.json 的 references,或以 tsc -p ${tsconfig.file} 個別檢查\n`,
+            `${green("✔")} Wrote ${tsconfig.file}\n` +
+              `${yellow("!")} Add it to the references in tsconfig.json, or check it with tsc -p ${tsconfig.file}\n`,
           );
         }
         if (existsSync(path.join(ctx.brandsDir, from, "public"))) {
           output.write(
-            `${yellow("!")} 來源品牌有 public 目錄,public 不會被複製/繼承,請自行處理\n`,
+            `${yellow("!")} The source brand has a public directory, which is neither copied nor inherited: set it up yourself\n`,
           );
         }
         break;
@@ -266,24 +271,26 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         const brands = await requireBrands();
         const candidates = brands.filter((t) => t.config.extends);
         if (args[0] === undefined && candidates.length === 0) {
-          throw new Error("沒有可獨立的品牌(皆無 extends 設定)");
+          throw new Error("No brand to isolate (none has an extends setting)");
         }
 
         const brand = assertBrandName(
           args[0] ??
             (await pick(
-              "請選擇要獨立的品牌",
+              "Choose the brand to isolate",
               candidates.map((t) => ({
                 name: t.name,
-                hint: `(繼承自 ${t.config.extends})`,
+                hint: `(extends ${t.config.extends})`,
               })),
             )),
         );
 
         const isolated = await isolateBrand(ctx, brand);
-        output.write(`\n${green("✔")} 品牌 ${brand} 已獨立\n`);
+        output.write(`\n${green("✔")} Brand ${brand} is now standalone\n`);
         if (isolated.commentsLost) {
-          output.write(`${yellow("!")} config.jsonc 的註解未能保留\n`);
+          output.write(
+            `${yellow("!")} The comments in config.jsonc were not kept\n`,
+          );
         }
         break;
       }
@@ -291,7 +298,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       case "build": {
         const brands = args.flatMap((t) => t.split(","));
         if (brands.length === 0) {
-          throw new Error("build 需要至少一個品牌");
+          throw new Error("build needs at least one brand");
         }
         await buildBrands({
           brandsDir: ctx.brandsDir,
@@ -304,7 +311,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
       }
 
       default:
-        throw new Error(`未知指令:${command}\n\n${HELP}`);
+        throw new Error(`Unknown command: ${command}\n\n${HELP}`);
     }
   } finally {
     rl?.close();

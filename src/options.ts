@@ -22,7 +22,9 @@ export const isBrandName = (name: string) => BRAND_NAME_RE.test(name);
 
 export const assertBrandName = (name: string): string => {
   if (!BRAND_NAME_RE.test(name)) {
-    throw new Error(`品牌名不合法:${name}(僅限小寫英數與 -,且需以英數開頭)`);
+    throw new Error(
+      `Invalid brand name: ${name} (lowercase letters, digits and - only, starting with a letter or digit)`,
+    );
   }
   return name;
 };
@@ -31,7 +33,7 @@ export const assertBrandName = (name: string): string => {
 export const assertInside = (base: string, target: string): string => {
   const rel = path.relative(base, target);
   if (rel && (rel.startsWith("..") || path.isAbsolute(rel))) {
-    throw new Error(`路徑逃逸:${target} 不在 ${base} 之下`);
+    throw new Error(`Path escapes its base: ${target} is not inside ${base}`);
   }
   return target;
 };
@@ -100,13 +102,13 @@ export const readBrandConfig = (
       const config: BrandConfig = json5.parse(readFileSync(p, "utf8"));
       if (config.extends !== undefined) {
         if (typeof config.extends !== "string") {
-          throw new Error(`${brand} 的 extends 必須是字串`);
+          throw new Error(`extends in brand ${brand} must be a string`);
         }
         assertBrandName(config.extends);
       }
       // title 會流進 transformIndexHtml 的字串處理,非字串會等到那裡才炸
       if (config.title !== undefined && typeof config.title !== "string") {
-        throw new Error(`${brand} 的 title 必須是字串`);
+        throw new Error(`title in brand ${brand} must be a string`);
       }
       return config;
     }

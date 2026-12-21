@@ -69,7 +69,7 @@ export const whiteLabel = (options: BrandOptions = {}): Plugin[] => {
   const getCtx = () => {
     if (!ctx) {
       throw new Error(
-        "[vite-plugin-white-label] 品牌設定尚未解析(config hook 還沒執行)",
+        "[vite-plugin-white-label] Brand options are not resolved yet (the config hook has not run)",
       );
     }
     return ctx;
