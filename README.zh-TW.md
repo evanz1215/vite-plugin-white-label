@@ -598,7 +598,7 @@ module 做的事:
 - **頁面標題。** Nuxt 沒有 `index.html`,`%VITE_TITLE%` 不會作用。改用 `virtual:white-label` 搭配 `useHead({ title: brand.title })`。
 - **型別檢查。** alias 指向 runtime 目錄,所以 `nuxt typecheck` 只檢查目前的品牌。Nuxt 專案不會由 `create` 產生 `tsconfig.brand-<name>.json`。
 
-已在 Nuxt 4.7.1(Vite 8)實測:品牌檔案與 `extends` 補檔、`virtual:white-label`、`DEV`、品牌檔案裡的自動引入、伺服器端渲染、熱更新、dev 與建置輸出中的品牌 `public/`、透過 `.env` 切換品牌、`nuxt build` 與 `nuxt typecheck`。Nuxt 3 沒有測過。
+已在 Nuxt 4.7.1(Vite 8)實測:品牌檔案與 `extends` 補檔、`virtual:white-label`、`DEV`、品牌檔案裡的自動引入、伺服器端渲染、熱更新、dev 與建置輸出中的品牌 `public/`、透過 `.env` 切換品牌、`nuxt build` 與 `nuxt typecheck`。Nuxt 3 沒有測過。[`examples/nuxt`](./examples/nuxt) 是可直接執行的專案,有三個層層繼承的品牌;CI 會建置並啟動每個品牌,也會檢查 `nuxt dev` 的熱更新。
 
 不用 module 的話,仍然可以手動把 `whiteLabel()` 加進 `vite.plugins`。這時路徑以 `app/` 為準,alias 與型別要自己在 `nuxt.config.ts` 宣告,而且 `nuxt build` 的輸出不會有品牌的 `public/` 檔案。
 

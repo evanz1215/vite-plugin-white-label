@@ -598,7 +598,7 @@ How it differs from a plain Vite app:
 - **Page title.** Nuxt has no `index.html`, so `%VITE_TITLE%` does nothing. Use `useHead({ title: brand.title })` with `virtual:white-label`.
 - **Type checking.** The aliases point at the runtime directory, so `nuxt typecheck` checks the active brand only. `create` does not write `tsconfig.brand-<name>.json` for Nuxt projects.
 
-Tested with Nuxt 4.7.1 (Vite 8): brand files and `extends` fallbacks, `virtual:white-label`, `DEV`, auto-imports in brand files, server-side rendering, hot updates, brand `public/` in dev and in the build output, switching brands through `.env`, `nuxt build` and `nuxt typecheck`. Nuxt 3 is untested.
+Tested with Nuxt 4.7.1 (Vite 8): brand files and `extends` fallbacks, `virtual:white-label`, `DEV`, auto-imports in brand files, server-side rendering, hot updates, brand `public/` in dev and in the build output, switching brands through `.env`, `nuxt build` and `nuxt typecheck`. Nuxt 3 is untested. [`examples/nuxt`](./examples/nuxt) is a working project with three chained brands; CI builds and serves each of them and checks hot updates in `nuxt dev`.
 
 Without the module, `whiteLabel()` can still be added to `vite.plugins` by hand. Its paths then resolve against `app/`, the aliases and types have to be declared in `nuxt.config.ts`, and brand `public/` files are missing from `nuxt build`.
 

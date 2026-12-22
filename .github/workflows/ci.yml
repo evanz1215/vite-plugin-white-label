@@ -106,3 +106,8 @@ jobs:
       - name: Build Vue + UnoCSS example (base, client-a, client-b)
         working-directory: examples/vue-unocss
         run: node ../../dist/cli.js build base client-a client-b
+      # 單元測試裡的 Nuxt 是模擬的;這裡用真的 Nuxt 建置每個品牌、啟動輸出的 server,
+      # 再啟動 nuxt dev 改檔,檢查頁面與 public 檔案。Nuxt 改版弄壞 module 時由這裡發現
+      - name: Check the Nuxt example (build and dev)
+        working-directory: examples/nuxt
+        run: node check.mjs

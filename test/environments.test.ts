@@ -16,7 +16,7 @@ import { tempDir } from "./helpers";
 
 const SERVER_ENVS = ["ssr", "edge"] as const;
 
-const setup = async () => {
+const setup = async ({ hmr }: { hmr?: false } = {}) => {
   // 專案路徑經過連結:macOS 的暫存目錄 /var 本來就是 /private/var 的連結,這裡在每個
   // 平台都刻意做一層(Windows 用 junction,不需要系統管理員權限)。Vite 的模組圖用
   // 真實路徑,plugin 若拿 root 底下的路徑去查就找不到模組,熱更新會靜靜失效
@@ -56,6 +56,7 @@ const setup = async () => {
     server: {
       middlewareMode: true,
       ws: false,
+      hmr,
       watch: null,
       // Vite 6/7 把檔案解析成真實路徑後,會檢查它在不在允許的目錄內,只允許 root
       // (連結路徑)時,連沒有 plugin 的專案也載入失敗
@@ -153,6 +154,35 @@ describe("每個環境都收到品牌檔案的更新", { timeout: 20_000 }, () =
     await fs.rm(ctx.at("brands/client/msg.ts"));
     ctx.emit("unlink", "brands/client/msg.ts");
     await settle(ctx, "/src/entry.ts", "base-msg-2", before);
+  });
+
+  // Nuxt 的 SSR server 就是 hmr: false,由 Nuxt 自己依模組圖的作廢紀錄決定要重跑什麼。
+  // env.reloadModule 在這種 server 上什麼都不做,只靠它的話 SSR 會一直給舊內容
+  it("server.hmr 是 false:不送 HMR 訊息,但每個環境的模組快取都要作廢", async () => {
+    const ctx = await setup({ hmr: false });
+    await ctx.read("/src/entry.ts");
+    const code = async (name: string) => {
+      const env = ctx.server.environments[name];
+      const mod = [...env.moduleGraph.idToModuleMap.values()].find((m) =>
+        m.file?.endsWith("/brand/msg.ts"),
+      );
+      return (await env.transformRequest(mod!.url))?.code;
+    };
+    expect(await code("ssr")).toContain("base-msg");
+
+    await ctx.write("brands/base/msg.ts", `export default "base-msg-2";`);
+    ctx.emit("change", "brands/base/msg.ts");
+    await vi.waitFor(async () => {
+      for (const name of ["client", ...SERVER_ENVS]) {
+        expect(await code(name)).toContain("base-msg-2");
+      }
+    });
+    // custom 是 module runner 自己的回應,不算
+    for (const send of Object.values(ctx.sends)) {
+      const types = send.mock.calls.map(([p]) => (p as { type?: string }).type);
+      expect(types).not.toContain("update");
+      expect(types).not.toContain("full-reload");
+    }
   });
 
   it("刪掉沒有 extends 版本、且已被載入的檔案:每個環境都整頁重載", async () => {
