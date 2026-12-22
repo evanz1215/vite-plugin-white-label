@@ -671,8 +671,12 @@ export const shadowPlugin = (
         reload: async (runtimeFile) => {
           await Promise.all(
             environments().flatMap((env) =>
-              [...(modulesOf(env, runtimeFile) ?? [])].map((m) =>
-                env.reloadModule(m),
+              [...modulesOf(env, runtimeFile)].map((m) =>
+                // hmr 關掉時 reloadModule 什麼都不做,連快取都不作廢。Nuxt 的 SSR
+                // server 就是這樣:只作廢,由 Nuxt 決定何時重跑
+                env.config.server.hmr === false
+                  ? env.moduleGraph.invalidateModule(m)
+                  : env.reloadModule(m),
               ),
             ),
           );

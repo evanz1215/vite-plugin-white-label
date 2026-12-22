@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- Nuxt: after editing a brand file in `nuxt dev`, the server-rendered page could keep showing the old content. Nuxt's SSR server runs with `server.hmr: false`, where Vite's `reloadModule` does nothing, not even dropping the cached module. The plugin now invalidates the module itself on such servers
+
 ## 0.3.0
 
 **Breaking**

@@ -209,6 +209,7 @@ describe("shadowPlugin", () => {
           loaded.has(f) ? new Set([mod]) : undefined,
         invalidateAll: vi.fn(),
       },
+      config: { server: {} },
       reloadModule: vi.fn(),
       hot: { send: vi.fn() },
     };
@@ -264,6 +265,7 @@ describe("shadowPlugin", () => {
           },
           invalidateAll: vi.fn(),
         },
+        config: { server: {} },
         reloadModule: vi.fn(),
         hot: { send: vi.fn() },
       };
