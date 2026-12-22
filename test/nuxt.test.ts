@@ -69,7 +69,7 @@ const install = async (
   inline?: BrandOptions,
 ) => {
   const fake = fakeNuxt(root, options);
-  whiteLabelModule(inline as BrandOptions, fake.nuxt);
+  await whiteLabelModule(inline as BrandOptions, fake.nuxt);
   const config = await resolveConfig(
     {
       root: path.join(root, "app"),
@@ -151,6 +151,20 @@ describe("nuxt module", () => {
       path.join(root, "shared"),
     );
     expect(viteAlias.pkg).toBe("some-package");
+  });
+
+  // nuxt prepare / typecheck 不啟動 Vite。乾淨的 checkout 沒有 .runtime,而 Nuxt 產生
+  // tsconfig 時看目錄在不在決定要不要寫 "@brand/*",所以 module 完成時就要建好
+  it("module 完成時品牌目錄就已經建好,不必等 Vite 啟動", async () => {
+    const root = await project();
+    vi.stubEnv("VITE_BRAND", "client-a");
+    const { nuxt } = fakeNuxt(root);
+
+    await whiteLabelModule(undefined as never, nuxt);
+
+    expect(read(root, ".runtime/client-a/brand/msg.js")).toBe(
+      `export default "base";`,
+    );
   });
 
   it("client 型別交給 Nuxt:prepare:types 加上 reference", async () => {

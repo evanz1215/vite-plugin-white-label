@@ -14,8 +14,9 @@
 import path from "path";
 import type { Plugin } from "vite";
 import { whiteLabel } from "./index";
-import { DEFAULT_ENV_KEY, resolveOptions } from "./options";
+import { DEFAULT_ENV_KEY, readBrandConfig, resolveOptions } from "./options";
 import { brandAliases } from "./plugins/alias";
+import { createShadow } from "./plugins/shadow";
 import type { BrandOptions } from "./types";
 
 export type { BrandOptions } from "./types";
@@ -48,7 +49,7 @@ const samePath = (a: string, b: string) => path.relative(a, b) === "";
  * Nuxt 產生型別時由此推導出 nuxt.config 裡 whiteLabel 的型別。
  * 實際呼叫時,沒有用 [module, options] 形式的話 inlineOptions 是 undefined
  */
-const module = (inlineOptions: BrandOptions, nuxt: NuxtLike) => {
+const module = (inlineOptions: BrandOptions, nuxt: NuxtLike): Promise<void> => {
   const { rootDir } = nuxt.options;
   const user: BrandOptions = {
     ...(nuxt.options as { whiteLabel?: BrandOptions }).whiteLabel,
@@ -122,6 +123,11 @@ const module = (inlineOptions: BrandOptions, nuxt: NuxtLike) => {
     if (index === -1) assets.push(merged);
     else assets[index] = merged;
   });
+
+  // nuxt prepare / typecheck 不啟動 Vite,乾淨的 checkout 就沒有合成目錄可檢查。
+  // 不能放在 prepare:types:Nuxt 在那之前就看目錄在不在,決定 tsconfig 要不要寫
+  // "@brand/*"。Nuxt 會等 module 完成才往下走,不會和 Vite 啟動時的合成撞在一起
+  return createShadow(ctx, readBrandConfig(ctx.brandsDir, ctx.brand));
 };
 
 module.meta = META;

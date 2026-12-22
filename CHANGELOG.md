@@ -5,6 +5,7 @@
 **Fixed**
 
 - Nuxt: after editing a brand file in `nuxt dev`, the server-rendered page could keep showing the old content. Nuxt's SSR server runs with `server.hmr: false`, where Vite's `reloadModule` does nothing, not even dropping the cached module. The plugin now invalidates the module itself on such servers
+- Nuxt: `nuxt typecheck` and `nuxt prepare` work on a clean checkout. They do not start Vite, so without an existing `.runtime/` the `@brand` imports could not be resolved. The module now composes the brand's files when it is installed
 
 ## 0.3.0
 
