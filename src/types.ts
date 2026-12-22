@@ -19,7 +19,10 @@ export interface BrandOptions {
   envKey?: string;
   /** 找不到環境變數時的預設品牌。預設 "default" */
   defaultBrand?: string;
-  /** shadow 忽略清單(檔名或路徑片段)。預設 [".DS_Store", "public/"] */
+  /**
+   * shadow 忽略清單(檔名或路徑片段;結尾的 / 代表目錄,開頭的 / 代表只看品牌目錄最上層)。
+   * 預設 [".DS_Store", "/public/"]
+   */
   ignore?: string[];
   /** 所有品牌 public 目錄的預設來源,品牌的 config.jsonc 可以覆蓋。預設 "merge" */
   public?: PublicMode;

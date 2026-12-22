@@ -197,9 +197,11 @@ export const run = async (argv: string[], io: RunIO = {}) => {
     if (values.all && named.length > 0) {
       throw new Error(`${name} takes either brand names or --all, not both`);
     }
-    const brands = values.all
-      ? (await requireBrands()).map((t) => t.name)
-      : named;
+    const all = values.all ? await requireBrands() : [];
+    // 先擋下來:不然會跑到那個品牌才失敗
+    const broken = all.find((t) => t.error);
+    if (broken) throw new Error(broken.error);
+    const brands = values.all ? all.map((t) => t.name) : named;
     if (brands.length === 0) {
       throw new Error(`${name} needs at least one brand, or --all`);
     }
@@ -217,6 +219,7 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           chain: [t.name, ...t.inherits],
           title: t.config.title ?? null,
           active: t.name === active,
+          error: t.error ?? null,
         }));
         if (values.json) {
           output.write(`${JSON.stringify(rows, null, 2)}\n`);
@@ -229,9 +232,11 @@ export const run = async (argv: string[], io: RunIO = {}) => {
         const width = Math.max(...rows.map((r) => r.name.length));
         for (const r of rows) {
           const mark = r.active ? green("●") : " ";
-          const parent = r.extends
-            ? `extends ${[r.extends, ...r.chain.slice(2)].join(" → ")}`
-            : "";
+          const parent = r.error
+            ? `${styleText("red", "✖")} ${r.error}`
+            : r.extends
+              ? `extends ${[r.extends, ...r.chain.slice(2)].join(" → ")}`
+              : "";
           output.write(
             `${mark} ${r.name.padEnd(width)}  ${parent}`.trimEnd() + "\n",
           );
@@ -283,9 +288,9 @@ export const run = async (argv: string[], io: RunIO = {}) => {
           ));
 
         assertBrandName(brand);
-        if (!brands.some((t) => t.name === brand)) {
-          throw new Error(`Brand does not exist: ${brand}`);
-        }
+        const chosen = brands.find((t) => t.name === brand);
+        if (!chosen) throw new Error(`Brand does not exist: ${brand}`);
+        if (chosen.error) throw new Error(chosen.error);
         switchBrand(ctx, brand);
         output.write(
           `\n${green("✔")} Switched to brand ${brand} (${path.relative(process.cwd(), ctx.envFile)})\n`,

@@ -24,7 +24,7 @@ describe("resolveOptions", () => {
       path.resolve(root, "./.runtime/client/public"),
     );
     expect(ctx.brand).toBe("client");
-    expect(ctx.ignore).toEqual([".DS_Store", "public/"]);
+    expect(ctx.ignore).toEqual([".DS_Store", "/public/"]);
     expect(ctx.tailwind).toBe(false);
     expect(ctx.aliases).toEqual({});
   });

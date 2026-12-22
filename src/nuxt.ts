@@ -127,7 +127,9 @@ const module = (inlineOptions: BrandOptions, nuxt: NuxtLike): Promise<void> => {
   // nuxt prepare / typecheck 不啟動 Vite,乾淨的 checkout 就沒有合成目錄可檢查。
   // 不能放在 prepare:types:Nuxt 在那之前就看目錄在不在,決定 tsconfig 要不要寫
   // "@brand/*"。Nuxt 會等 module 完成才往下走,不會和 Vite 啟動時的合成撞在一起
-  return createShadow(ctx, readBrandConfig(ctx.brandsDir, ctx.brand));
+  return createShadow(ctx, readBrandConfig(ctx.brandsDir, ctx.brand)).then(
+    () => {},
+  );
 };
 
 module.meta = META;

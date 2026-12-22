@@ -111,7 +111,7 @@ pnpm dev                     # 以 client-a 品牌啟動
 
 ```bash
 pnpm brand list          # ● 標出目前使用的品牌
-pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active" }, ...]
+pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active", "error" }, ...]
 ```
 
 `--json` 給腳本用,例如在 CI 產生每個品牌各一個 job 的建置矩陣。
@@ -284,7 +284,7 @@ export default defineConfig({
       runtimeDir: "./.runtime", // 合成目錄,每個品牌一個(記得加進 .gitignore)
       envKey: "VITE_BRAND", // 讀取當前品牌的環境變數名
       defaultBrand: "default", // 環境變數未設定時的預設品牌
-      ignore: [".DS_Store", "public/"], // 不進 shadow 的檔名/路徑片段
+      ignore: [".DS_Store", "/public/"], // 不進 shadow 的檔名/路徑片段;開頭的 / 代表只看品牌目錄最上層
       public: "merge", // 品牌使用哪幾層 public(見下方「public 目錄」)
       publicExclude: [], // 所有品牌都不要的 public 檔案
       tailwind: false, // Tailwind v3 preset 同步(v4 不需要,見下方)
@@ -606,7 +606,7 @@ module 做的事:
 
 啟動時將 `brands/<brand>` 的檔案以 **hard link** 連進 `<runtimeDir>/<brand>/brand`;若品牌設定 `extends`,繼承品牌的檔案僅在「未被當前品牌覆蓋」時補鏈。`@brand` 系列 alias 指向合成後的目錄,業務程式碼因此對「當前是哪個品牌」無感。
 
-dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛的是 runtime 路徑,`brands/` 的檔案事件在連結維護完成後,由 plugin 對應到 runtime 模組主動 reload(框架無關,`.vue`/`.tsx`/CSS 通用)。編輯器以原子寫入存檔(先寫暫存檔再 rename,如 JetBrains 的 safe write)會換掉 inode 造成 hard link 指向舊內容,plugin 會比對 inode 自動重連。
+dev 模式下由 Vite server.watcher 維護連結並觸發 HMR:模組圖裡掛的是 runtime 路徑,`brands/` 的檔案事件在連結維護完成後,由 plugin 對應到 runtime 模組主動 reload(框架無關,`.vue`/`.tsx`/CSS 通用)。編輯器以原子寫入存檔(先寫暫存檔再 rename,如 JetBrains 的 safe write)會換掉 inode 造成 hard link 指向舊內容,plugin 會比對 inode 自動重連。`vite build --watch` 也一樣:`brands/` 或專案的 `public/` 有變動,就更新合成目錄並觸發重建。
 
 | 事件             | 行為                                                  |
 | ---------------- | ----------------------------------------------------- |
@@ -671,7 +671,7 @@ export default defineConfig({
 
 - **`vite` peer dependency 從 `>=5` 收窄到 `>=6`** — 並非證實 vite 5 不相容,而是測試套件無法驗證 vite 5(vitest 4 需要 vite 的 `./module-runner` export),因此把宣告範圍收窄到實際測過的版本。
 - **品牌名必須符合 `^[a-z0-9][a-z0-9-]*$`** — 用大寫字母或底線命名的品牌目錄,現在會被 CLI 與 plugin 拒絕。
-- **`vite-brand build --out-dir` 不能再解析到專案根目錄之外** — 它帶有 `emptyOutDir: true`,指到專案外的輸出路徑本來就有風險,現在會直接拒絕而非靜默允許。
+- **`vite-brand build --out-dir` 有限制**:每個 `<out-dir>/<brand>/` 建置前都會清空,所以專案根目錄之外、專案根目錄本身,以及和 `brands/`、`src/`、`app/`、`public/` 重疊的路徑都會被拒絕。
 
 ## 給 AI agent
 
