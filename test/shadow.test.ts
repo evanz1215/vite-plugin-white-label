@@ -284,7 +284,7 @@ describe("runtimeDir 所有權防護", () => {
     const { ctx } = await setup();
 
     await createShadow(ctx, {});
-    await expect(createShadow(ctx, {})).resolves.toBeUndefined();
+    await createShadow(ctx, {});
 
     // marker 在重建後仍在
     expect(existsSync(path.join(ctx.brandRuntimeDir, MARKER))).toBe(true);
@@ -294,7 +294,7 @@ describe("runtimeDir 所有權防護", () => {
     const { ctx } = await setup();
     await fs.mkdir(ctx.runtimeDir, { recursive: true });
 
-    await expect(createShadow(ctx, {})).resolves.toBeUndefined();
+    await createShadow(ctx, {});
     expect(existsSync(path.join(ctx.brandRuntimeDir, MARKER))).toBe(true);
   });
 });

@@ -4,6 +4,7 @@ import {
   readdirSync,
   realpathSync,
   statSync,
+  watch as watchDir,
   type BigIntStats,
 } from "fs";
 import path from "path";
@@ -46,6 +47,67 @@ const escapeHtml = (s: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;"); // 單引號屬性 content='…' 同樣要擋
+
+/**
+ * 列出 dir 底下所有檔案,連結(檔案或目錄)跟著走,與 Vite 複製 public 的做法一致。
+ * readdir 的 recursive 不跟連結,連結的檔案會靜靜消失。
+ *
+ * node_modules 例外,不跟連結:品牌目錄本身是 package 時,pnpm 在裡面放的是連到整個
+ * 相依套件樹的連結。
+ */
+const listFiles = async (dir: string) => {
+  const found: { rel: string; src: string }[] = [];
+  const visit = async (current: string, parents: string[]) => {
+    const real = realpathSync.native(current);
+    if (parents.includes(real)) return; // 連結指回上層:不擋會無限走下去
+    for (const e of await fs.readdir(current, { withFileTypes: true })) {
+      const src = path.join(current, e.name);
+      if (e.name === "node_modules" && !e.isFile()) {
+        const files = await fs.readdir(src, {
+          recursive: true,
+          withFileTypes: true,
+        });
+        for (const f of files) {
+          if (!f.isFile()) continue;
+          const file = path.join(f.parentPath, f.name);
+          found.push({ rel: path.relative(dir, file), src: file });
+        }
+        continue;
+      }
+      // 連結已經斷掉時 stat 不到,略過
+      const kind = e.isSymbolicLink()
+        ? statSync(src, { throwIfNoEntry: false })
+        : e;
+      if (kind?.isDirectory()) await visit(src, [...parents, real]);
+      else if (kind?.isFile())
+        found.push({ rel: path.relative(dir, src), src });
+    }
+  };
+  await visit(dir, []);
+  return found;
+};
+
+/**
+ * 相對路徑 → 來源;後放的蓋掉先放的。檔案系統不分大小寫(Windows、macOS)時,只差大小寫的
+ * 兩個路徑是同一個檔案:不當成同一項的話,兩邊會搶著寫同一個目的檔,結果每次都可能不同。
+ */
+const createFileMap = (ctx: ResolvedBrandOptions) => {
+  const wanted = new Map<string, string>();
+  const caseInsensitive = existsSync(
+    path.join(ctx.brandRuntimeDir, MARKER.toUpperCase()),
+  );
+  const actual = new Map<string, string>();
+  const set = (rel: string, src: string) => {
+    if (caseInsensitive) {
+      const key = rel.toLowerCase();
+      const previous = actual.get(key);
+      if (previous !== undefined) wanted.delete(previous);
+      actual.set(key, rel);
+    }
+    wanted.set(rel, src);
+  };
+  return { wanted, set };
+};
 
 /** 品牌合成目錄底下由本套件管理的項目 */
 const OWNED = new Set([MARKER, "brand", "public"]);
@@ -174,12 +236,15 @@ const linkFile = async (src: string, dest: string) => {
   // 檔案時,會把我們還沒 rename 的暫存檔當成上次中斷留下的刪掉。暫存檔不見了就重做一次
   for (let attempt = 0; ; attempt++) {
     await fs.mkdir(path.dirname(dest), { recursive: true });
+    // 來源是連結時要連到它指的檔案:Linux 的 link() 連到的是連結本身,相對的連結
+    // 搬到別的目錄就斷了
+    const from = await fs.realpath(src).catch(() => src);
     const tmp = path.join(
       path.dirname(dest),
       `${TMP_PREFIX}${process.pid}-${tmpSeq++}-${path.basename(dest)}`,
     );
     try {
-      await fs.link(src, tmp);
+      await fs.link(from, tmp);
     } catch (err: any) {
       if (err?.code === "ENOENT" && !existsSync(src)) return; // 同上,stat 之後才消失
       if (err?.code !== "EXDEV") throw err;
@@ -187,7 +252,7 @@ const linkFile = async (src: string, dest: string) => {
       console.warn(
         `[vite-plugin-white-label] hard link failed (cross-device), copied instead: ${dest}`,
       );
-      await fs.copyFile(src, tmp);
+      await fs.copyFile(from, tmp);
     }
     try {
       await renameOver(tmp, dest);
@@ -294,23 +359,17 @@ export const createShadow = async (
   await claimRuntimeDir(ctx);
   await removeStaleBrandDirs(ctx);
 
-  const wanted = new Map<string, string>();
-  const collect = async (brand: string) => {
-    const dir = path.join(ctx.brandsDir, brand);
-    const files = await fs.readdir(dir, {
-      recursive: true,
-      withFileTypes: true,
-    });
-    for (const f of files) {
-      if (!f.isFile()) continue;
-      const src = path.join(f.parentPath, f.name);
-      const rel = path.relative(dir, src);
-      if (!isIgnored(ctx.ignore, rel)) wanted.set(rel, src);
+  const { wanted, set } = createFileMap(ctx);
+  for (const { name } of [...chain].reverse()) {
+    for (const { rel, src } of await listFiles(
+      path.join(ctx.brandsDir, name),
+    )) {
+      if (!isIgnored(ctx.ignore, rel)) set(rel, src);
     }
-  };
-  for (const link of [...chain].reverse()) await collect(link.name);
+  }
 
   await syncDir(ctx.runtimeDir, wanted);
+  return wanted;
 };
 
 /** 讓 dir 的內容剛好是 wanted(相對路徑 → 來源):刪多餘的,其餘逐檔 linkFile */
@@ -356,7 +415,7 @@ export const publicLayers = (
 
 /**
  * public 檔案(相對於 public 目錄)是否不放進合成目錄:publicExclude 的 glob,
- * 以及 ignore 的檔名項目(.DS_Store)。ignore 的 "public/" 是給品牌 shadow 用的,
+ * 以及 ignore 的檔名項目(.DS_Store)。"public/" 與開頭帶 / 的項目是給品牌 shadow 用的,
  * 在這裡套用的話,public 底下名為 public 的子目錄會被誤刪
  */
 const isPublicExcluded = (
@@ -368,7 +427,7 @@ const isPublicExcluded = (
   return (
     exclude.some((pattern) => path.posix.matchesGlob(p, pattern)) ||
     isIgnored(
-      ctx.ignore.filter((item) => item !== "public/"),
+      ctx.ignore.filter((item) => item !== "public/" && !item.startsWith("/")),
       p,
     )
   );
@@ -384,21 +443,15 @@ export const createPublicShadow = async (
   await claimRuntimeDir(ctx);
   const { exclude } = publicSettings(ctx, brandConfig);
 
-  const wanted = new Map<string, string>();
+  const { wanted, set } = createFileMap(ctx);
   for (const dir of publicLayers(ctx, brandConfig)) {
     if (!isDir(dir)) continue;
-    const files = await fs.readdir(dir, {
-      recursive: true,
-      withFileTypes: true,
-    });
-    for (const f of files) {
-      if (!f.isFile()) continue;
-      const src = path.join(f.parentPath, f.name);
-      const rel = path.relative(dir, src);
-      if (!isPublicExcluded(ctx, exclude, rel)) wanted.set(rel, src);
+    for (const { rel, src } of await listFiles(dir)) {
+      if (!isPublicExcluded(ctx, exclude, rel)) set(rel, src);
     }
   }
   await syncDir(ctx.publicRuntimeDir, wanted);
+  return wanted;
 };
 
 /**
@@ -570,6 +623,101 @@ export const createWatchHandler = (
   };
 };
 
+/**
+ * `vite build --watch`:品牌來源有變動時,更新合成目錄並觸發重建。
+ *
+ * Rollup / Rolldown 監看的是合成目錄裡的檔案,而變動發生在 brands/ 底下的另一個路徑,
+ * 所以它們收不到事件。這裡自己監看來源,重新同步整個合成目錄(不靠個別事件推算,
+ * 各平台回報的事件不一致),再讓變動出現在它們監看的路徑上:
+ * - 就地修改的檔案重新連結一次:引用它的模組與 CSS 的轉譯快取才會失效
+ * - 任何變動都更新 marker(登記為監看檔案):標題、public、新增檔案沒有對應的模組
+ */
+const createBuildWatcher = (
+  ctx: ResolvedBrandOptions,
+  onConfig: (config: BrandConfig) => void,
+) => {
+  type Snapshot = Map<string, { src: string; sign: string }>;
+  const marker = path.join(ctx.brandRuntimeDir, MARKER);
+
+  // 不能看 ctime:重新連結會改變來源的連結數與 ctime,會變成自己觸發自己
+  const signOf = (file: string) => {
+    const s = statSync(file, { bigint: true, throwIfNoEntry: false });
+    return s ? `${s.ino}-${s.size}-${s.mtimeNs}` : "";
+  };
+
+  const sync = async (): Promise<Snapshot> => {
+    const snapshot: Snapshot = new Map();
+    // 所有品牌的 config:被更近的品牌蓋住的不會連進合成目錄,但 title 等欄位會繼承。
+    // 一定要在讀內容之前記:先讀再記的話,中間改了檔就會記成新的,之後以為沒有變動
+    for (const brand of readdirSync(ctx.brandsDir)) {
+      for (const name of ["config.jsonc", "config.json"]) {
+        const src = path.join(ctx.brandsDir, brand, name);
+        snapshot.set(src, { src, sign: signOf(src) });
+      }
+    }
+    const config = readBrandConfig(ctx.brandsDir, ctx.brand);
+    const files = [
+      [ctx.runtimeDir, await createShadow(ctx, config)],
+      [ctx.publicRuntimeDir, await createPublicShadow(ctx, config)],
+    ] as const;
+    // 記的是實際連進來的那一份:來源剛好在連結之後被換掉時,下一次才看得出不同
+    for (const [dir, wanted] of files) {
+      for (const [rel, src] of wanted) {
+        const dest = path.join(dir, rel);
+        snapshot.set(dest, { src, sign: signOf(dest) });
+      }
+    }
+    onConfig(config);
+    return snapshot;
+  };
+
+  let current: Snapshot = new Map();
+  const update = async () => {
+    const next = await sync();
+    let changed = next.size !== current.size;
+    for (const [dest, { src, sign }] of next) {
+      const before = current.get(dest);
+      if (before?.src === src && before.sign === sign) continue;
+      changed = true;
+      if (before?.src === src && dest !== src) {
+        // 同一個檔案的兩個連結互相 rename 在 POSIX 上什麼都不做,所以要先刪掉
+        await fs.rm(dest, { force: true });
+        await linkFile(src, dest);
+      }
+    }
+    current = next;
+    if (changed) await fs.writeFile(marker, "");
+  };
+
+  const report = (err: unknown) =>
+    console.error("[vite-plugin-white-label]", err);
+  let queue: Promise<void> = sync()
+    .then((snapshot) => void (current = snapshot))
+    .catch(report);
+  let timer: NodeJS.Timeout | undefined;
+  const watchers = [ctx.brandsDir, ctx.projectPublicDir]
+    .filter((dir): dir is string => dir !== undefined && isDir(dir))
+    .map((dir) =>
+      watchDir(dir, { recursive: true }, () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          queue = queue.then(update).catch(report);
+        }, 50);
+      }).on("error", report),
+    );
+
+  return {
+    marker,
+    /** 進行中的同步結束:重建要等它,否則會讀到換到一半的檔案 */
+    idle: () => queue,
+    close: () => {
+      clearTimeout(timer);
+      for (const w of watchers) w.close();
+      return queue;
+    },
+  };
+};
+
 export const shadowPlugin = (
   getCtx: () => ResolvedBrandOptions,
   onReady: () => void,
@@ -577,6 +725,8 @@ export const shadowPlugin = (
 ): Plugin => {
   let brandConfig: BrandConfig = {};
   let watch: ReturnType<typeof createWatchHandler> | undefined;
+  let isBuildWatch = false;
+  let buildWatcher: ReturnType<typeof createBuildWatcher> | undefined;
   /**
    * 共用這個 plugin 的 dev server。通常只有一個;Nuxt 預設替 client 與 SSR 各建一個
    * server、共用同一份 plugin,兩邊都要收到更新,否則瀏覽器的 HMR 會失效。
@@ -615,8 +765,9 @@ export const shadowPlugin = (
       return { publicDir: getCtx().publicRuntimeDir };
     },
 
-    async configResolved() {
+    async configResolved(config) {
       const ctx = getCtx();
+      isBuildWatch = config.command === "build" && Boolean(config.build.watch);
       try {
         brandConfig = readBrandConfig(ctx.brandsDir, ctx.brand);
         await createShadow(ctx, brandConfig);
@@ -626,6 +777,21 @@ export const shadowPlugin = (
         throw err;
       }
       onReady();
+    },
+
+    // 每次重建都會執行;監看只建立一次
+    async buildStart() {
+      if (!isBuildWatch) return;
+      buildWatcher ??= createBuildWatcher(getCtx(), (config) => {
+        brandConfig = config;
+      });
+      await buildWatcher.idle();
+      this.addWatchFile(buildWatcher.marker);
+    },
+
+    async closeWatcher() {
+      await buildWatcher?.close();
+      buildWatcher = undefined;
     },
 
     configureServer(server) {
@@ -710,9 +876,12 @@ export const shadowPlugin = (
       const title = resolveTitle(ctx.brandsDir, ctx.brand, currentConfig());
       if (!title) return html;
       const safe = escapeHtml(title);
-      return html
-        .replaceAll("%VITE_TITLE%", safe)
-        .replaceAll("=VITE_TITLE=", safe);
+      return (
+        html
+          // 用函式:字串形式的替換值裡,$$、$& 有特殊意義
+          .replaceAll("%VITE_TITLE%", () => safe)
+          .replaceAll("=VITE_TITLE=", () => safe)
+      );
     },
 
     /**

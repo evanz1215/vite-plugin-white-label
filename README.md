@@ -111,7 +111,7 @@ Examples below use `pnpm brand <command>`; npm users should use `npm run brand -
 
 ```bash
 pnpm brand list          # ● marks the active brand
-pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active" }, ...]
+pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active", "error" }, ...]
 ```
 
 `--json` is meant for scripts, for example to build a CI matrix with one job per brand.
@@ -284,7 +284,7 @@ export default defineConfig({
       runtimeDir: "./.runtime", // composed directories, one per brand (add to .gitignore)
       envKey: "VITE_BRAND", // env variable name that holds the active brand
       defaultBrand: "default", // fallback brand when the env variable isn't set
-      ignore: [".DS_Store", "public/"], // filenames/path fragments excluded from the shadow
+      ignore: [".DS_Store", "/public/"], // excluded from the shadow: file names or path fragments; a leading / means the brand's top level only
       public: "merge", // which public layers brands use (see "public directory" below)
       publicExclude: [], // public files left out of every brand
       tailwind: false, // Tailwind v3 preset sync (not needed for v4, see below)
@@ -606,7 +606,7 @@ Without the module, `whiteLabel()` can still be added to `vite.plugins` by hand.
 
 On startup, the files under `brands/<brand>` are **hard-linked** into `<runtimeDir>/<brand>/brand`; if the brand sets `extends`, files from the inherited brand are linked in only where the current brand hasn't overridden them. The `@brand` family of aliases point at this composed directory, so business code stays unaware of which brand is currently active.
 
-In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the module graph holds runtime paths, so once a link update for a file under `brands/` is finished, the plugin maps it to the corresponding runtime module and triggers a reload (framework-agnostic — works uniformly for `.vue`/`.tsx`/CSS). Editors that save via atomic writes (write to a temp file, then rename — e.g. JetBrains' safe write) swap out the inode, breaking the hard link; the plugin detects the inode change and relinks automatically.
+In dev mode, Vite's `server.watcher` maintains the links and drives HMR: the module graph holds runtime paths, so once a link update for a file under `brands/` is finished, the plugin maps it to the corresponding runtime module and triggers a reload (framework-agnostic — works uniformly for `.vue`/`.tsx`/CSS). Editors that save via atomic writes (write to a temp file, then rename — e.g. JetBrains' safe write) swap out the inode, breaking the hard link; the plugin detects the inode change and relinks automatically. `vite build --watch` works the same way: a change in `brands/` or the project's `public/` updates the runtime directory and triggers a rebuild.
 
 | Event                       | Behavior                                                                                           |
 | --------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -671,7 +671,7 @@ This release closes several path-escape and data-loss defects (see [CHANGELOG.md
 
 - **`vite` peer dependency raised from `>=5` to `>=6`** — not a confirmed incompatibility, but the test suite could not verify Vite 5 (vitest 4 requires Vite's `./module-runner` export) so the declared range was narrowed to match what's actually tested.
 - **Brand names must match `^[a-z0-9][a-z0-9-]*$`** — a brand directory using uppercase letters or underscores will now be rejected by the CLI and the plugin.
-- **`vite-brand build --out-dir` can no longer resolve outside the project root** — it carries `emptyOutDir: true`, so an out-of-tree output path was always risky; it's now rejected instead of silently allowed.
+- **`vite-brand build --out-dir` is restricted**: every `<out-dir>/<brand>/` is emptied before the build, so a path outside the project root, the project root itself, and a path that overlaps `brands/`, `src/`, `app/` or `public/` are rejected.
 
 ## For AI agents
 

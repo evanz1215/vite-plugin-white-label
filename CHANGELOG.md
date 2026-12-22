@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- `vite-brand build --out-dir` no longer empties source directories. Every `<out-dir>/<brand>/` is emptied before the build, so `--out-dir brands` deleted the brand itself, and `--out-dir .` deleted a project directory with the same name as a brand. The project root and paths that overlap `brands/`, `src/`, `app/`, `public/`, `node_modules/` or `.git/` are now rejected
+- `vite build --watch` rebuilds when a brand file, a `config.jsonc` or a `public/` file changes. Before, changes in `brands/` were not picked up at all
+- Directories named `public` deeper inside a brand (`views/public/Home.vue`) are no longer left out of the brand's files. The default `ignore` is now `[".DS_Store", "/public/"]`: an item with a leading `/` matches only at the top level of the brand. A `"public/"` item in your own `ignore` still matches at any depth
+- Symbolic links to files, in a brand or in `public/`, are followed instead of silently skipped. `create --isolate` and `isolate` copy the content a link points to
+- A `title` that contains `$$` or `$&` is written to the page as is
+- On case-insensitive file systems (Windows, macOS), a brand file that differs from an inherited one only in case (`logo.svg` and `Logo.svg`) always wins. Before, either one could end up in the build
+- `vite-brand switch` updates every line that sets the brand variable, including `export VITE_BRAND=` and `VITE_BRAND =`. Before, only the first line was changed while Vite reads the last one
+- One brand with an invalid config no longer blocks `vite-brand list`, `switch`, `create` and `isolate` for the other brands. `list` shows the error next to the brand, and `list --json` has it in the new `error` field
+
 ## 0.3.1
 
 **Fixed**

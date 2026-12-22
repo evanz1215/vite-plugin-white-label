@@ -65,6 +65,7 @@ describe("vite-brand list", () => {
         chain: ["base"],
         title: "Base",
         active: false,
+        error: null,
       },
       {
         name: "client",
@@ -72,6 +73,7 @@ describe("vite-brand list", () => {
         chain: ["client", "base"],
         title: "Client",
         active: true,
+        error: null,
       },
     ]);
   });

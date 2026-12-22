@@ -8,7 +8,10 @@ import type {
   PublicMode,
 } from "./types";
 
-export const DEFAULT_IGNORE = [".DS_Store", "public/"];
+/** 品牌的 public 目錄:只有品牌最上層那一個。views/public/ 之類是一般的品牌檔案 */
+export const PUBLIC_IGNORE = "/public/";
+
+export const DEFAULT_IGNORE = [".DS_Store", PUBLIC_IGNORE];
 
 export const DEFAULT_ENV_KEY = "VITE_BRAND";
 
@@ -311,11 +314,16 @@ export const normalizePath = (p: string) => p.replaceAll("\\", "/");
  * (/var/www/public/app),整個品牌就會被靜默過濾成空 shadow。
  *
  * - 尾端帶 / 的項目視為目錄,匹配目錄本身與其下所有內容
+ * - 開頭帶 / 的項目只匹配品牌目錄的最上層(與 .gitignore 相同)
  * - 其餘視為檔名,做完整片段比對(不會誤傷 my.DS_Store_backup)
  */
 export const isIgnored = (ignore: string[], rel: string): boolean => {
   const p = normalizePath(rel);
   return ignore.some((item) => {
+    if (item.startsWith("/")) {
+      const top = item.slice(1).replace(/\/$/, "");
+      return p === top || p.startsWith(`${top}/`);
+    }
     if (item.endsWith("/")) {
       const dir = item.slice(0, -1);
       return p === dir || p.startsWith(item) || p.includes(`/${item}`);

@@ -12,6 +12,7 @@ import {
   isIgnored,
   MAX_EXTENDS_DEPTH,
   normalizePath,
+  PUBLIC_IGNORE,
   readBrandChain,
   readBrandConfig,
 } from "../options";
@@ -129,6 +130,10 @@ export const checkBrands = async (
   return issues;
 };
 
+/**
+ * 所有品牌。config 讀不到的品牌也列出來,錯誤放在 error:一個品牌壞掉不該擋住對其他
+ * 品牌的操作。要用到那個品牌時,各指令會自己再讀一次並丟出錯誤。
+ */
 export const listBrands = async (brandsDir: string) => {
   if (!existsSync(brandsDir)) return [];
   const entries = await fs.readdir(brandsDir, { withFileTypes: true });
@@ -137,15 +142,19 @@ export const listBrands = async (brandsDir: string) => {
     .filter((e) => e.isDirectory() && isBrandName(e.name))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((e) => {
-      const config = readBrandConfig(brandsDir, e.name);
-      return {
-        name: e.name,
-        config,
-        /** 繼承鏈上的品牌名,由近到遠,不含自己。鏈有問題時到出問題之前為止(check 會回報) */
-        inherits: readBrandChain(brandsDir, e.name, config, false)
+      let config: BrandConfig = {};
+      /** 繼承鏈上的品牌名,由近到遠,不含自己。鏈有問題時到出問題之前為止(check 會回報) */
+      let inherits: string[] = [];
+      let error: string | undefined;
+      try {
+        config = readBrandConfig(brandsDir, e.name);
+        inherits = readBrandChain(brandsDir, e.name, config, false)
           .slice(1)
-          .map((link) => link.name),
-      };
+          .map((link) => link.name);
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
+      }
+      return { name: e.name, config, inherits, error };
     });
 };
 
@@ -188,10 +197,12 @@ const copyBrandFiles = (
   withPublic = true,
 ) => {
   const ignore = withPublic
-    ? DEFAULT_IGNORE.filter((item) => item !== "public/")
+    ? DEFAULT_IGNORE.filter((item) => item !== PUBLIC_IGNORE)
     : DEFAULT_IGNORE;
   return fs.cp(srcDir, destDir, {
     recursive: true,
+    // 複製出來的品牌要能獨立存在:連結換成它指的內容
+    dereference: true,
     force: overwrite,
     errorOnExist: false,
     // 比對基準是相對於來源品牌目錄的路徑,srcDir 自身(rel === "")一律放行
@@ -213,14 +224,20 @@ export const switchBrand = (ctx: CliContext, brand: string) => {
 
   const line = ctx.envKey + "=" + brand;
   const src = existsSync(ctx.envFile) ? readFileSync(ctx.envFile, "utf8") : "";
-  const rows = src.split("\n");
-  const at = rows.findIndex((row) =>
-    row.trimStart().startsWith(ctx.envKey + "="),
-  );
 
-  if (at >= 0) {
-    rows[at] = line;
-    writeFileSync(ctx.envFile, rows.join("\n"));
+  // 同一個 key 有好幾行時全部改:dotenv 以最後一行為準,只改第一行等於沒切換
+  const key = ctx.envKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const row = new RegExp(
+    `^[ \\t]*(export[ \\t]+)?${key}[ \\t]*=.*?(\\r?)$`,
+    "gm",
+  );
+  let found = false;
+  const next = src.replace(row, (_, exported = "", cr = "") => {
+    found = true;
+    return `${exported}${line}${cr}`;
+  });
+  if (found) {
+    writeFileSync(ctx.envFile, next);
     return;
   }
   // 沒有這個 key:附加到結尾,原內容一字不動

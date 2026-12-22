@@ -608,7 +608,7 @@ describe("tailwind v3 preset:三層", () => {
       () => Promise.resolve(),
     );
     const sync = async () => {
-      await (plugin.configResolved as Function)();
+      await (plugin.configResolved as Function)({});
       return readFileSync(presetPath, "utf8");
     };
 
@@ -698,6 +698,7 @@ describe("CLI:三層", () => {
       chain: ["premium", "client", "base"],
       title: null,
       active: true,
+      error: null,
     });
   });
 

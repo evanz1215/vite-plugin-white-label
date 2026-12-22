@@ -100,7 +100,7 @@ describe("shadowReady", () => {
     // tailwind 先進入等待,再讓 shadow 失敗
     runConfigHooks(plugins, { root });
     const waiting = (tailwind.configResolved as Function)();
-    await expect((shadow.configResolved as Function)()).rejects.toThrow(
+    await expect((shadow.configResolved as Function)({})).rejects.toThrow(
       "refusing to delete",
     );
     await expect(waiting).rejects.toThrow("refusing to delete");
@@ -110,7 +110,7 @@ describe("shadowReady", () => {
     await fs.rm(path.join(root, "occupied"), { recursive: true });
     runConfigHooks(plugins, { root });
     const waitingAgain = (tailwind.configResolved as Function)();
-    await (shadow.configResolved as Function)();
+    await (shadow.configResolved as Function)({});
     await expect(waitingAgain).resolves.toBeUndefined();
   });
 });

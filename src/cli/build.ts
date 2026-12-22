@@ -49,6 +49,47 @@ export const resolveConcurrency = (
   return Math.min(n, brands);
 };
 
+/**
+ * 每個品牌的輸出目錄(<out-dir>/<brand>)建置前會整個清空,所以不能碰到原始碼:
+ * `--out-dir brands` 會清掉品牌本身,`--out-dir .` 會清掉與品牌同名的專案目錄。
+ */
+export const assertSafeOutDir = (
+  cwd: string,
+  outDir: string,
+  brandsDir: string,
+  brands: string[],
+): string => {
+  const outRoot = assertInside(cwd, path.resolve(cwd, outDir));
+  const refuse = (why: string) => {
+    throw new Error(
+      `--out-dir ${outDir} is not safe: ${why}. ` +
+        `Every <out-dir>/<brand>/ is emptied before the build; use a directory of its own, such as dist`,
+    );
+  };
+  if (path.relative(cwd, outRoot) === "") refuse("it is the project root");
+
+  const inside = (base: string, target: string) => {
+    const rel = path.relative(base, target);
+    return !rel.startsWith("..") && !path.isAbsolute(rel);
+  };
+  const sources = [
+    brandsDir,
+    ...["src", "app", "public", "node_modules", ".git"].map((d) =>
+      path.join(cwd, d),
+    ),
+  ];
+  for (const source of sources) {
+    // 品牌目錄底下全是原始碼;其他目錄只擋它本身,app/dist 這種專用子目錄可以用
+    const hit =
+      (source === brandsDir
+        ? inside(source, outRoot)
+        : path.relative(source, outRoot) === "") ||
+      brands.some((brand) => inside(path.join(outRoot, brand), source));
+    if (hit) refuse(`it overlaps ${path.relative(cwd, source) || source}`);
+  }
+  return outRoot;
+};
+
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 /** 在子行程裡建置一個品牌;輸出全部收起來,結束時一次交回(不同品牌的輸出不會交錯) */
@@ -113,7 +154,6 @@ export const buildBrands = async (opts: {
 
   // 先圍籬再開工:outDir 與品牌名都會流進 emptyOutDir 的清除範圍
   const cwd = process.cwd();
-  const outRoot = assertInside(cwd, path.resolve(cwd, opts.outDir));
 
   for (const brand of opts.brands) {
     assertBrandName(brand);
@@ -121,6 +161,12 @@ export const buildBrands = async (opts: {
       throw new Error(`Brand does not exist: ${brand}`);
     }
   }
+  const outRoot = assertSafeOutDir(
+    cwd,
+    opts.outDir,
+    opts.brandsDir,
+    opts.brands,
+  );
   // 同一個品牌建置兩次只會互相覆蓋輸出(平行時還會同時寫同一個目錄)
   const brands = [...new Set(opts.brands)];
 

@@ -70,6 +70,11 @@ export const tailwindPlugin = (
       await sync();
     },
 
+    // vite build --watch:每次重建前重新同步(shadow plugin 負責觸發重建)
+    async buildStart() {
+      if (this.meta.watchMode) await sync();
+    },
+
     configureServer(server) {
       const ctx = getCtx();
       if (!ctx.tailwind) return;

@@ -111,7 +111,7 @@ pnpm dev                     # client-a ブランドで起動
 
 ```bash
 pnpm brand list          # ● が現在のブランド
-pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active" }, ...]
+pnpm brand list --json   # [{ "name", "extends", "chain", "title", "active", "error" }, ...]
 ```
 
 `--json` はスクリプト向けです。たとえば CI でブランドごとに 1 ジョブのビルドマトリクスを作れます。
@@ -284,7 +284,7 @@ export default defineConfig({
       runtimeDir: "./.runtime", // 合成先ディレクトリ。ブランドごとに 1 つ(.gitignore に追加すること)
       envKey: "VITE_BRAND", // 現在のブランドを読み取る環境変数名
       defaultBrand: "default", // 環境変数が未設定の場合のデフォルトブランド
-      ignore: [".DS_Store", "public/"], // シャドウに含めないファイル名・パス断片
+      ignore: [".DS_Store", "/public/"], // シャドウに含めないファイル名・パス断片。先頭の / はブランドの最上位だけを指す
       public: "merge", // ブランドが使う public の層(下記「public ディレクトリ」参照)
       publicExclude: [], // 全ブランドで除外する public ファイル
       tailwind: false, // Tailwind v3 preset の同期(v4 では不要、下記参照)
@@ -606,7 +606,7 @@ Nuxt 4.7.1(Vite 8)で検証済み:ブランドファイルと `extends` によ�
 
 起動時に `brands/<brand>` 配下のファイルを **ハードリンク** で `<runtimeDir>/<brand>/brand` に接続します。ブランドが `extends` を設定している場合、継承先ブランドのファイルは「現在のブランドで上書きされていない」場合にのみリンクされます。`@brand` 系の alias はこの合成後のディレクトリを指すため、業務コードは「現在どのブランドか」を意識する必要がありません。
 
-dev モードでは Vite の `server.watcher` がリンクを維持し、HMR をトリガーします。モジュールグラフが保持しているのは runtime 側のパスなので、`brands/` 配下のファイルイベントが発生してリンクの更新が完了した後、プラグインが対応する runtime モジュールを特定して能動的にリロードします(フレームワーク非依存で `.vue` / `.tsx` / CSS すべてに共通)。エディタがアトミック書き込み(一時ファイルに書いてから rename する方式、例:JetBrains の safe write)で保存すると inode が入れ替わりハードリンクが古い内容を指したままになりますが、プラグインは inode の変化を検知して自動的に再リンクします。
+dev モードでは Vite の `server.watcher` がリンクを維持し、HMR をトリガーします。モジュールグラフが保持しているのは runtime 側のパスなので、`brands/` 配下のファイルイベントが発生してリンクの更新が完了した後、プラグインが対応する runtime モジュールを特定して能動的にリロードします(フレームワーク非依存で `.vue` / `.tsx` / CSS すべてに共通)。エディタがアトミック書き込み(一時ファイルに書いてから rename する方式、例:JetBrains の safe write)で保存すると inode が入れ替わりハードリンクが古い内容を指したままになりますが、プラグインは inode の変化を検知して自動的に再リンクします。`vite build --watch` でも同様に、`brands/` やプロジェクトの `public/` が変わると runtime ディレクトリを更新して再ビルドします。
 
 | イベント                         | 動作                                                                                       |
 | -------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -671,7 +671,7 @@ export default defineConfig({
 
 - **`vite` peer dependency を `>=5` から `>=6` に引き上げ** — Vite 5 が非互換だと確認されたわけではなく、vitest 4 が Vite の `./module-runner` export を必要とするためテストできず、実際に検証できた範囲まで宣言を絞りました。
 - **ブランド名は `^[a-z0-9][a-z0-9-]*$` に一致する必要があります** — 大文字やアンダースコアを含むブランドディレクトリは CLI とプラグインの両方で拒否されるようになりました。
-- **`vite-brand build --out-dir` はプロジェクトルート外を指せなくなりました** — `emptyOutDir: true` を伴うため、ツリー外の出力先は元々危険でした。今後は黙って許可せず拒否します。
+- **`vite-brand build --out-dir` には制限があります**:各 `<out-dir>/<brand>/` はビルド前に空にされるため、プロジェクトルートの外、プロジェクトルート自体、`brands/`・`src/`・`app/`・`public/` と重なるパスは拒否します。
 
 ## AI エージェント向け
 
