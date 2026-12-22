@@ -598,7 +598,7 @@ export default defineNuxtConfig({
 - **ページタイトル。** Nuxt には `index.html` がないため `%VITE_TITLE%` は効きません。`virtual:white-label` と `useHead({ title: brand.title })` を使ってください。
 - **型チェック。** エイリアスは runtime ディレクトリを指すため、`nuxt typecheck` が検査するのは現在のブランドだけです。Nuxt プロジェクトでは `create` は `tsconfig.brand-<name>.json` を生成しません。
 
-Nuxt 4.7.1(Vite 8)で検証済み:ブランドファイルと `extends` による補完、`virtual:white-label`、`DEV`、ブランドファイル内の自動インポート、サーバーサイドレンダリング、ホットアップデート、dev とビルド出力でのブランドの `public/`、`.env` によるブランド切り替え、`nuxt build`、`nuxt typecheck`。Nuxt 3 は未検証です。
+Nuxt 4.7.1(Vite 8)で検証済み:ブランドファイルと `extends` による補完、`virtual:white-label`、`DEV`、ブランドファイル内の自動インポート、サーバーサイドレンダリング、ホットアップデート、dev とビルド出力でのブランドの `public/`、`.env` によるブランド切り替え、`nuxt build`、`nuxt typecheck`。Nuxt 3 は未検証です。[`examples/nuxt`](./examples/nuxt) は、順に継承する3つのブランドを持つ動作するプロジェクトです。CI が各ブランドをビルドして起動し、`nuxt dev` のホットアップデートも確認します。
 
 モジュールを使わずに、`whiteLabel()` を手動で `vite.plugins` に追加することもできます。その場合、パスは `app/` 基準になり、エイリアスと型は `nuxt.config.ts` で宣言する必要があり、`nuxt build` の出力にブランドの `public/` ファイルは含まれません。
 

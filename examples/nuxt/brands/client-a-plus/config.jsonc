@@ -1,0 +1,4 @@
+// No title: it comes from client-a
+{
+  "extends": "client-a",
+}
