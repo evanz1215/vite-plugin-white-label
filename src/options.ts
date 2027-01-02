@@ -81,6 +81,15 @@ export const resolveOptions = (
   publicDir?: string | false,
 ): ResolvedBrandOptions => {
   const envKey = options.envKey ?? DEFAULT_ENV_KEY;
+  // 變數有寫但沒填值(.env 裡的 `VITE_BRAND=`)。不退回 defaultBrand:
+  // CI 變數漏設時,默默建置出別的品牌比報錯更糟
+  if (env[envKey]?.trim() === "") {
+    throw new Error(
+      `[vite-plugin-white-label] ${envKey} is set but empty. ` +
+        `Set it to a brand name (${envKey}=<brand>), or remove it to use the default brand. ` +
+        `Check the .env files and the environment variables of the shell or CI.`,
+    );
+  }
   // brand 來自 env 檔或使用者設定,是 path.join 的直接輸入 → 邊界驗證
   const brand = assertBrandName(
     env[envKey] ?? options.defaultBrand ?? "default",

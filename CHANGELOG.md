@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- An empty brand variable (`VITE_BRAND=` in an env file, or an unset CI variable passed as an empty string) stops with an error that names the variable and how to fix it. Before, the error was only `Invalid brand name: `
+- `"title": ""` in `config.jsonc` gives an empty page title. Before, the `%VITE_TITLE%` placeholder was left in the page
+
 ## 0.3.2
 
 **Fixed**

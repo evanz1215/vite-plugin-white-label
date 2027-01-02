@@ -539,6 +539,26 @@ describe("transformIndexHtml", () => {
       "<title>%VITE_TITLE%</title>",
     );
   });
+
+  it("title 是空字串時,佔位符換成空標題,也不沿用繼承的 title", async () => {
+    const { ctx, write } = await setup();
+    await write("brands/base/config.jsonc", `{ "title": "Base" }`);
+    await write(
+      "brands/client/config.jsonc",
+      `{ "extends": "base", "title": "" }`,
+    );
+
+    const plugin = shadowPlugin(
+      () => ctx,
+      () => {},
+      vi.fn(),
+    );
+    await (plugin.configResolved as Function)({ mode: "development" });
+
+    expect(html(plugin, "<title>%VITE_TITLE%</title>")).toBe("<title></title>");
+    expect(html(plugin, "<title>=VITE_TITLE=</title>")).toBe("<title></title>");
+  });
+
   it("title 的單引號也要跳脫,否則單引號屬性可被逃逸", async () => {
     const { ctx, write } = await setup();
     await write(
