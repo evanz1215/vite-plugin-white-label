@@ -39,6 +39,17 @@ describe("resolveOptions", () => {
     expect(resolveOptions({}, {}, root).brand).toBe("default");
   });
 
+  it("品牌變數有寫但沒填值時,錯誤要指出是哪個變數,不默默退回 defaultBrand", () => {
+    for (const value of ["", "  "]) {
+      expect(() =>
+        resolveOptions({ defaultBrand: "base" }, { VITE_BRAND: value }, root),
+      ).toThrow("VITE_BRAND is set but empty");
+    }
+    expect(() =>
+      resolveOptions({ envKey: "MY_BRAND" }, { MY_BRAND: "" }, root),
+    ).toThrow("MY_BRAND is set but empty");
+  });
+
   it("tailwind:true 與空物件用預設 presetPath,presetPath 可自訂", () => {
     const preset = (tailwind: boolean | { presetPath?: string }) => {
       const tw = resolveOptions({ tailwind }, {}, root).tailwind;

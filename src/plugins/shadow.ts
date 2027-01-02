@@ -874,7 +874,8 @@ export const shadowPlugin = (
     transformIndexHtml(html) {
       const ctx = getCtx();
       const title = resolveTitle(ctx.brandsDir, ctx.brand, currentConfig());
-      if (!title) return html;
+      // 空字串是明確設定的空標題,同樣要取代;只有整條鏈都沒設定才保留佔位符
+      if (title === undefined) return html;
       const safe = escapeHtml(title);
       return (
         html
